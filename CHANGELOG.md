@@ -74,6 +74,8 @@
   `CSI 34 ~`, as macOS Terminal does for Shift+F7 to Shift+F12.
 - Reject a `+` in color strings when deserializing with serde, such as `#+f+f+f` or `ansi_(+5)`.
   These used to be read as valid colors.
+- Parse `ESC ESC` as Alt+Esc on Unix, rather than a plain Esc with the Alt dropped, and
+  `ESC ESC [ A` as Alt+Up.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
