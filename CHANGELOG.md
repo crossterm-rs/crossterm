@@ -75,6 +75,10 @@
 - Fix modified keys such as Ctrl+Enter and Shift+Enter being dropped on Unix when the terminal sends
   them in xterm's `modifyOtherKeys` format, as Ghostty does by default and tmux does with
   `extended-keys always` (#1180).
+- Fix `KeyEvent` ordering disagreeing with its equality. `Char('D')`, `Char('D')` with
+  `SHIFT` and `Char('d')` with `SHIFT` compare equal but were ordered apart, so a
+  `BTreeMap` or `BTreeSet` keyed by `KeyEvent` or `Event` missed Shift+letter bindings
+  that a `HashMap` found.
 - Fix styled content with an underline color but no text attributes not
   resetting it. `PrintStyledContent` (and therefore `Display` for
   `StyledContent`) reset the foreground instead of the underline color,
