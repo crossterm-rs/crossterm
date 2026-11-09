@@ -70,6 +70,9 @@ pub(crate) fn parse_event(
                                     KeyEvent::from(KeyCode::Enter)
                                         .with_state(KeyEventState::KEYPAD),
                                 )))),
+                                b'E' => Ok(Some(InternalEvent::Event(Event::Key(
+                                    KeyCode::KeypadBegin.into(),
+                                )))),
                                 // F1-F4
                                 val @ b'P'..=b'S' => Ok(Some(InternalEvent::Event(Event::Key(
                                     KeyCode::F(1 + val - b'P').into(),
@@ -165,6 +168,7 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         b'B' => Some(Event::Key(KeyCode::Down.into())),
         b'H' => Some(Event::Key(KeyCode::Home.into())),
         b'F' => Some(Event::Key(KeyCode::End.into())),
+        b'E' => Some(Event::Key(KeyCode::KeypadBegin.into())),
         b'Z' => Some(Event::Key(KeyEvent::new_with_kind(
             KeyCode::BackTab,
             KeyModifiers::SHIFT,
@@ -369,6 +373,7 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
         b'B' => KeyCode::Down,
         b'C' => KeyCode::Right,
         b'D' => KeyCode::Left,
+        b'E' => KeyCode::KeypadBegin,
         b'F' => KeyCode::End,
         b'H' => KeyCode::Home,
         b'P' => KeyCode::F(1),
@@ -610,7 +615,7 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
 /// First parameter of xterm's modifyOtherKeys form, `CSI 27 ; modifiers ; codepoint ~`.
 ///
 /// This is a fixed marker, not a key code. The key is in the third parameter.
-const MODIFY_OTHER_KEYS: u8 = 27;
+const MODIFY_OTHER_KEYS: u16 = 27;
 
 pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
     assert!(buffer.starts_with(b"\x1B[")); // ESC [
@@ -626,7 +631,7 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
         .next()
         .ok_or_else(could_not_parse_event_error)?
         .split(':');
-    let first = next_parsed::<u8>(&mut key_codes)?;
+    let first = next_parsed::<u16>(&mut key_codes)?;
 
     // This carries the same key as the `CSI codepoint ; modifiers u` form, so it is parsed as that
     // form.
@@ -652,6 +657,19 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
             (KeyModifiers::NONE, KeyEventKind::Press, KeyEventState::NONE)
         };
 
+    // Kitty reports KP_BEGIN as `CSI 57427 ~`.
+    if first == 57427 {
+        return Ok(Some(InternalEvent::Event(Event::Key(
+            KeyEvent::new_with_kind_and_state(
+                KeyCode::KeypadBegin,
+                modifiers,
+                kind,
+                state | KeyEventState::KEYPAD,
+            ),
+        ))));
+    }
+
+    let first = u8::try_from(first).map_err(|_| could_not_parse_event_error())?;
     let keycode = match first {
         1 | 7 => KeyCode::Home,
         2 => KeyCode::Insert,
@@ -1189,6 +1207,51 @@ mod tests {
             Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
                 KeyCode::Delete
             )))),
+        );
+    }
+
+    #[test]
+    fn test_parse_keypad_begin() {
+        // Kitty lists KP_BEGIN as `CSI 1 E` or `CSI 57427 ~`, and legacy
+        // functional keys also use the `CSI 1 ; modifier E` and `SS3 E` forms.
+        // https://sw.kovidgoyal.net/kitty/keyboard-protocol/#functional-key-definitions
+        assert_eq!(
+            parse_event(b"\x1B[E", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyCode::KeypadBegin.into()
+            ))),
+        );
+        assert_eq!(
+            parse_event(b"\x1BOE", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyCode::KeypadBegin.into()
+            ))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[1;5E", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::KeypadBegin,
+                KeyModifiers::CONTROL
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[1;1:3E", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new_with_kind(
+                KeyCode::KeypadBegin,
+                KeyModifiers::NONE,
+                KeyEventKind::Release,
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[57427;2~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::new_with_kind_and_state(
+                    KeyCode::KeypadBegin,
+                    KeyModifiers::SHIFT,
+                    KeyEventKind::Press,
+                    KeyEventState::KEYPAD,
+                )
+            ))),
         );
     }
 
