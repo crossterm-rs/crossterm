@@ -299,6 +299,40 @@ jobs:
       - name: Test documentation for feature combination
         run: cargo test --locked --doc ${{ matrix.cargo-args }}
 
+  # WASI programs cannot be run without a WASI host and terminal, so check that the library builds
+  # without warnings for the WASI targets.
+  wasi:
+    name: wasi (${{ matrix.target }}, ${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [wasm32-wasip1, wasm32-wasip1-threads]
+        name: [defaults, no defaults]
+        include:
+          - name: defaults
+            cargo-args: ""
+          - name: no defaults
+            cargo-args: --no-default-features
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+          components: clippy
+
+      - name: Check Clippy for the WASI target
+        run: >-
+          cargo clippy --locked --lib --target ${{ matrix.target }} ${{ matrix.cargo-args }}
+          -- -D warnings
+
   package:
     name: package (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -383,6 +417,7 @@ jobs:
       - minimal-versions
       - features-unix
       - features-windows
+      - wasi
       - package
       - dependency-policy
       - workflow-integrity
@@ -400,6 +435,7 @@ jobs:
           MINIMAL_VERSIONS_RESULT: ${{ needs.minimal-versions.result }}
           FEATURES_UNIX_RESULT: ${{ needs.features-unix.result }}
           FEATURES_WINDOWS_RESULT: ${{ needs.features-windows.result }}
+          WASI_RESULT: ${{ needs.wasi.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
           DEPENDENCY_POLICY_RESULT: ${{ needs.dependency-policy.result }}
           WORKFLOW_INTEGRITY_RESULT: ${{ needs.workflow-integrity.result }}
@@ -414,6 +450,7 @@ jobs:
             "$MINIMAL_VERSIONS_RESULT" \
             "$FEATURES_UNIX_RESULT" \
             "$FEATURES_WINDOWS_RESULT" \
+            "$WASI_RESULT" \
             "$PACKAGE_RESULT" \
             "$DEPENDENCY_POLICY_RESULT" \
             "$WORKFLOW_INTEGRITY_RESULT"

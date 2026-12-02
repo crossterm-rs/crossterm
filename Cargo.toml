@@ -70,6 +70,10 @@ rustix = { version = "1", default-features = false, features = ["std", "stdio", 
 signal-hook = { version = "0.4.1", optional = true }
 signal-hook-mio = { version = "0.3", features = ["support-v1_0"], optional = true }
 
+# WASI dependencies
+[target.'cfg(target_os = "wasi")'.dependencies]
+libc = { version = "0.2", default-features = false }
+
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { version = "1", default-features = false, features = ["pty", "process"] }
 

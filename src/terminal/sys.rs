@@ -18,6 +18,18 @@ pub(crate) use self::windows::{
     set_size, set_window_title, size, window_size,
 };
 
+#[cfg(all(target_os = "wasi", feature = "events"))]
+pub(crate) use self::wasi::set_size_from_host;
+#[cfg(target_os = "wasi")]
+#[cfg(feature = "events")]
+pub use self::wasi::supports_keyboard_enhancement;
+#[cfg(target_os = "wasi")]
+pub(crate) use self::wasi::{
+    disable_raw_mode, enable_raw_mode, is_raw_mode_enabled, size, window_size,
+};
+
+#[cfg(target_os = "wasi")]
+mod wasi;
 #[cfg(windows)]
 mod windows;
 
