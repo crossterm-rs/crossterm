@@ -6,6 +6,8 @@ use super::sys::Waker;
 
 #[cfg(unix)]
 pub(crate) mod unix;
+#[cfg(target_os = "wasi")]
+pub(crate) mod wasi;
 #[cfg(windows)]
 pub(crate) mod windows;
 

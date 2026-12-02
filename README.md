@@ -15,6 +15,7 @@ see [Tested Terminals](#tested-terminals) for more info).
     - [Tested Terminals](#tested-terminals)
   - [Getting Started](#getting-started)
     - [Feature Flags](#feature-flags)
+    - [WASI](#wasi)
     - [Dependency Justification](#dependency-justification)
     - [Other Resources](#other-resources)
   - [Used By](#used-by)
@@ -159,6 +160,24 @@ features = ["event-stream"]
 To use crossterm as a very thin layer you can disable the `events` feature or use `filedescriptor` feature. 
 This can disable `mio` / `signal-hook` / `signal-hook-mio` dependencies.
 
+### WASI
+
+Crossterm builds for WASI targets (`wasm32-wasip1`, `wasm32-wasip1-threads`), for example to run a
+TUI in a browser terminal such as xterm.js through a WASI host. WASI has no terminal API, so the
+host is expected to provide the terminal:
+
+- **Input:** terminal input bytes (keys, mouse and paste sequences) arrive on stdin and are parsed
+  as on UNIX. The host must support polling stdin for readiness (`poll_oneoff`).
+- **Raw mode:** the host's job. `enable_raw_mode` and `disable_raw_mode` only record the state
+  reported by `is_raw_mode_enabled`.
+- **Size and resizes:** the host writes `CSI 8 ; rows ; cols t` (xterm's text area size report) to
+  stdin at startup and whenever the terminal is resized. Each report produces `Event::Resize` and
+  updates `terminal::size`. Before the first report, `terminal::size` uses the `COLUMNS` and
+  `LINES` environment variables, then 80x24.
+- **Output:** commands are written to stdout as ANSI sequences, as on UNIX.
+
+The `event-stream` feature is not supported on WASI.
+
 ### Dependency Justification
 
 | Dependency     | Used for                                                                         | Included                              |
@@ -168,6 +187,7 @@ This can disable `mio` / `signal-hook` / `signal-hook-mio` dependencies.
 | `rustix`       | UNIX terminal size/raw modes and other low-level functionality.                   | UNIX only                              |
 | `Mio`          | event readiness polling, waking up poller                                        | optional (`events` feature), UNIX only |
 | `signal-hook`  | signal-hook is used to handle terminal resize SIGNAL with Mio.                   |  optional (`events` feature),UNIX only |
+| `libc`         | Polling stdin for input on WASI                                                  | WASI only                             |
 | `winapi`       | Used for low-level windows system calls which ANSI codes can't replace           | windows only                          |
 | `futures-core` | For async stream of events                                                       | only with `event-stream` feature flag |
 | `serde`        | ***ser***ializing and ***de***serializing of events                              | only with `serde` feature flag        |

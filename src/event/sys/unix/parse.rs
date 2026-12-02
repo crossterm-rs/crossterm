@@ -205,6 +205,8 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
                         b'~' => return parse_csi_special_key_code(buffer),
                         b'u' => return parse_csi_u_encoded_key_code(buffer),
                         b'R' => return parse_csi_cursor_position(buffer),
+                        #[cfg(target_os = "wasi")]
+                        b't' => return parse_csi_text_area_size(buffer),
                         _ => return parse_csi_modifier_key_code(buffer),
                     }
                 }
@@ -257,6 +259,33 @@ pub(crate) fn parse_csi_cursor_position(buffer: &[u8]) -> io::Result<Option<Inte
     let x = next_parsed::<u16>(&mut split)?.saturating_sub(1);
 
     Ok(Some(InternalEvent::CursorPosition(x, y)))
+}
+
+/// Parses xterm's text area size report, `CSI 8 ; rows ; cols t`, into a resize event.
+///
+/// WASI has no `SIGWINCH`, so a WASI host reports terminal resizes by writing this sequence to
+/// the program's stdin.
+#[cfg(target_os = "wasi")]
+fn parse_csi_text_area_size(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    // ESC [ 8 ; rows ; cols t
+    assert!(buffer.starts_with(b"\x1B[")); // ESC [
+    assert!(buffer.ends_with(b"t"));
+
+    let s = std::str::from_utf8(&buffer[2..buffer.len() - 1])
+        .map_err(|_| could_not_parse_event_error())?;
+
+    let mut split = s.split(';');
+
+    if next_parsed::<u8>(&mut split)? != 8 {
+        return Err(could_not_parse_event_error());
+    }
+    let rows = next_parsed::<u16>(&mut split)?;
+    let columns = next_parsed::<u16>(&mut split)?;
+    if split.next().is_some() {
+        return Err(could_not_parse_event_error());
+    }
+
+    Ok(Some(InternalEvent::Event(Event::Resize(columns, rows))))
 }
 
 fn parse_csi_keyboard_enhancement_flags(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
@@ -1606,5 +1635,16 @@ mod tests {
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "wasi")]
+    fn test_parse_csi_text_area_size() {
+        assert_eq!(
+            parse_event(b"\x1B[8;24;80t", false).unwrap(),
+            Some(InternalEvent::Event(Event::Resize(80, 24))),
+        );
+        assert!(parse_event(b"\x1B[4;24;80t", false).is_err());
+        assert!(parse_event(b"\x1B[8;24t", false).is_err());
     }
 }

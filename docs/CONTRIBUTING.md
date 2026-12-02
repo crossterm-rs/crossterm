@@ -147,6 +147,14 @@ cargo test --locked --lib --no-default-features -- --test-threads 1
 cargo test --locked --lib --no-default-features --features events -- --test-threads 1
 ```
 
+Check that the library still builds for WASI (`just wasi` runs the same commands):
+
+```sh
+rustup target add wasm32-wasip1 wasm32-wasip1-threads
+cargo clippy --locked --lib --target wasm32-wasip1 -- -D warnings
+cargo clippy --locked --lib --target wasm32-wasip1 --no-default-features -- -D warnings
+```
+
 Pull requests run these checks on GitHub Actions. Beta and nightly test compatibility checks run
 weekly and can also be started manually. Pull requests also run the advisory beta Clippy check
 described below.

@@ -51,7 +51,7 @@ impl Display for KeyModifiers {
             first = false;
             match modifier {
                 KeyModifiers::SHIFT => f.write_str("Shift")?,
-                #[cfg(unix)]
+                #[cfg(any(unix, target_os = "wasi"))]
                 KeyModifiers::CONTROL => f.write_str("Control")?,
                 #[cfg(windows)]
                 KeyModifiers::CONTROL => f.write_str("Ctrl")?,

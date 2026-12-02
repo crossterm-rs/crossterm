@@ -81,6 +81,14 @@ features:
     cargo clippy --locked --all-targets --no-default-features -- -D warnings
     cargo clippy --locked --all-targets --no-default-features --features events -- -D warnings
 
+# Check the library for the WASI targets.
+# Needs `rustup target add wasm32-wasip1 wasm32-wasip1-threads`.
+wasi:
+    cargo clippy --locked --lib --target wasm32-wasip1 -- -D warnings
+    cargo clippy --locked --lib --target wasm32-wasip1 --no-default-features -- -D warnings
+    cargo clippy --locked --lib --target wasm32-wasip1-threads -- -D warnings
+    cargo clippy --locked --lib --target wasm32-wasip1-threads --no-default-features -- -D warnings
+
 # Verify package contents while allowing the local changes under review. CI checks VCS cleanliness.
 package:
     cargo package --locked --allow-dirty
