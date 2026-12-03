@@ -48,6 +48,28 @@ enum StreamState {
     Terminated,
 }
 
+impl StreamState {
+    fn take_result(&mut self) -> Option<Poll<Option<io::Result<Event>>>> {
+        match self {
+            Self::Active => None,
+            Self::Terminated => Some(Poll::Ready(None)),
+            Self::Error(_) => {
+                let Self::Error(error) = std::mem::replace(self, Self::Active) else {
+                    unreachable!();
+                };
+                Some(self.report_error(error))
+            }
+        }
+    }
+
+    fn report_error(&mut self, error: io::Error) -> Poll<Option<io::Result<Event>>> {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            *self = Self::Terminated;
+        }
+        Poll::Ready(Some(Err(error)))
+    }
+}
+
 impl Default for EventStream {
     fn default() -> Self {
         let (task_sender, receiver) = mpsc::sync_channel::<Task>(1);
@@ -59,7 +81,12 @@ impl Default for EventStream {
                         Ok(true) => break,
                         Ok(false) => {}
                         Err(error) => {
-                            *task.stream_state.lock() = StreamState::Error(error);
+                            let mut state = task.stream_state.lock();
+                            if matches!(*state, StreamState::Active)
+                                && !task.stream_wake_task_should_shutdown.load(Ordering::SeqCst)
+                            {
+                                *state = StreamState::Error(error);
+                            }
                             break;
                         }
                     }
@@ -120,28 +147,22 @@ impl Stream for EventStream {
     type Item = io::Result<Event>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        {
-            let mut stream_state = self.stream_state.lock();
-            if !matches!(*stream_state, StreamState::Active) {
-                return match std::mem::replace(&mut *stream_state, StreamState::Terminated) {
-                    StreamState::Error(error) => Poll::Ready(Some(Err(error))),
-                    StreamState::Terminated => Poll::Ready(None),
-                    StreamState::Active => unreachable!(),
-                };
-            }
+        if let Some(result) = self.stream_state.lock().take_result() {
+            return result;
         }
 
         match internal::poll(Some(Duration::from_secs(0)), &EventFilter) {
             Ok(true) => match internal::read(&EventFilter) {
                 Ok(InternalEvent::Event(event)) => Poll::Ready(Some(Ok(event))),
-                Err(error) => {
-                    *self.stream_state.lock() = StreamState::Terminated;
-                    Poll::Ready(Some(Err(error)))
-                }
+                Err(error) => self.stream_state.lock().report_error(error),
                 #[cfg(unix)]
                 _ => unreachable!(),
             },
             Ok(false) => {
+                let mut state = self.stream_state.lock();
+                if let Some(result) = state.take_result() {
+                    return result;
+                }
                 if !self
                     .stream_wake_task_executed
                     .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -165,10 +186,7 @@ impl Stream for EventStream {
                 }
                 Poll::Pending
             }
-            Err(error) => {
-                *self.stream_state.lock() = StreamState::Terminated;
-                Poll::Ready(Some(Err(error)))
-            }
+            Err(error) => self.stream_state.lock().report_error(error),
         }
     }
 }
@@ -178,5 +196,27 @@ impl Drop for EventStream {
         self.stream_wake_task_should_shutdown
             .store(true, Ordering::SeqCst);
         let _ = self.poll_internal_waker.wake();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_error_only_ends_the_stream_at_eof() {
+        let mut state = StreamState::Error(io::Error::other("temporary poll error"));
+        let Some(Poll::Ready(Some(Err(error)))) = state.take_result() else {
+            panic!("the worker error must reach the consumer");
+        };
+        assert_eq!(error.to_string(), "temporary poll error");
+        assert!(state.take_result().is_none(), "must continue polling");
+
+        state = StreamState::Error(io::ErrorKind::UnexpectedEof.into());
+        let Some(Poll::Ready(Some(Err(error)))) = state.take_result() else {
+            panic!("EOF must reach the consumer before termination");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert!(matches!(state.take_result(), Some(Poll::Ready(None))));
     }
 }

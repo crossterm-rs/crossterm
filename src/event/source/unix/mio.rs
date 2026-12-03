@@ -91,18 +91,22 @@ impl EventSource for UnixInternalEventSource {
                 return Ok(None);
             }
 
-            for token in self.events.iter().map(|x| x.token()) {
-                match token {
+            for event in self.events.iter() {
+                match event.token() {
                     TTY_TOKEN => {
                         loop {
                             match self.tty_fd.read(&mut self.tty_buffer) {
-                                // The tty is gone; it stays readable forever, so
-                                // reading again would busy-loop.
+                                Ok(0) if event.is_read_closed() || event.is_error() => {
+                                    return Err(io::ErrorKind::UnexpectedEof.into());
+                                }
                                 Ok(0) => {
-                                    return Err(io::Error::new(
-                                        io::ErrorKind::UnexpectedEof,
-                                        "The input reached end of file (the terminal is gone or its input was closed)",
-                                    ));
+                                    // Ctrl-D can leave data queued without a new Mio edge.
+                                    self.poll.registry().reregister(
+                                        &mut SourceFd(&self.tty_fd.raw_fd()),
+                                        TTY_TOKEN,
+                                        Interest::READABLE,
+                                    )?;
+                                    break;
                                 }
                                 Ok(read_count) => {
                                     self.parser.advance(

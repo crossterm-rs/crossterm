@@ -6,7 +6,7 @@ use signal_hook::low_level::pipe;
 
 use crate::event::Event;
 use crate::event::timeout::PollTimeout;
-use filedescriptor::{POLLIN, poll, pollfd};
+use filedescriptor::{POLLERR, POLLHUP, POLLIN, poll, pollfd};
 
 #[cfg(feature = "event-stream")]
 use crate::event::sys::Waker;
@@ -140,17 +140,14 @@ impl EventSource for UnixInternalEventSource {
                 }
                 Ok(_) => (),
             };
+            let closed = fds[0].revents & (POLLERR | POLLHUP) != 0;
             if fds[0].revents & POLLIN != 0 {
                 loop {
                     match read_complete(&self.tty, &mut self.tty_buffer)? {
-                        // The tty is gone; it stays readable forever, so
-                        // re-polling would busy-loop.
-                        Some(0) => {
-                            return Err(io::Error::new(
-                                io::ErrorKind::UnexpectedEof,
-                                "The input reached end of file (the terminal is gone or its input was closed)",
-                            ));
+                        Some(0) if closed || !rustix::termios::isatty(&self.tty) => {
+                            return Err(io::ErrorKind::UnexpectedEof.into());
                         }
+                        Some(0) => break,
                         Some(read_count) => {
                             self.parser.advance(
                                 &self.tty_buffer[..read_count],
@@ -163,6 +160,9 @@ impl EventSource for UnixInternalEventSource {
                         None => break,
                     }
                 }
+            }
+            if closed {
+                return Err(io::ErrorKind::UnexpectedEof.into());
             }
             if fds[1].revents & POLLIN != 0 {
                 let fd = FileDesc::Borrowed(self.winch_signal_receiver.as_fd());
