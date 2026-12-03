@@ -12,7 +12,8 @@ use crate::style::parse_next_u8;
 ///
 /// # Platform-specific Notes
 ///
-/// The following list of 16 base colors are available for almost all terminals (Windows 7 and 8 included).
+/// The following list of 16 base colors are available for almost all terminals (Windows 7 and 8
+/// included).
 ///
 /// | Light      | Dark          |
 /// | :--------- | :------------ |
@@ -27,9 +28,10 @@ use crate::style::parse_next_u8;
 ///
 /// Most UNIX terminals and Windows 10 consoles support additional colors.
 /// See [`Color::Rgb`] or [`Color::AnsiValue`] for more info.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub enum Color {
     /// Resets the terminal color.
+    #[default]
     Reset,
 
     /// Black color.
@@ -103,7 +105,14 @@ impl Color {
     ///
     /// assert_eq!(Color::parse_ansi("5;0"), Some(Color::Black));
     /// assert_eq!(Color::parse_ansi("5;26"), Some(Color::AnsiValue(26)));
-    /// assert_eq!(Color::parse_ansi("2;50;60;70"), Some(Color::Rgb { r: 50, g: 60, b: 70 }));
+    /// assert_eq!(
+    ///     Color::parse_ansi("2;50;60;70"),
+    ///     Some(Color::Rgb {
+    ///         r: 50,
+    ///         g: 60,
+    ///         b: 70
+    ///     })
+    /// );
     /// assert_eq!(Color::parse_ansi("invalid color"), None);
     /// ```
     ///
@@ -168,7 +177,8 @@ impl Color {
 impl TryFrom<&str> for Color {
     type Error = ();
 
-    /// Try to create a `Color` from the string representation. This returns an error if the string does not match.
+    /// Try to create a `Color` from the string representation. This returns an error if the string
+    /// does not match.
     fn try_from(src: &str) -> Result<Self, Self::Error> {
         let src = src.to_lowercase();
 
@@ -203,7 +213,7 @@ impl FromStr for Color {
     /// # Notes
     ///
     /// * Returns `Color::White` in case of an unknown color.
-    /// * Does not return `Err` and you can safely unwrap.
+    /// * Always returns `Ok`. Use [`Color::try_from`] to reject unrecognized names.
     fn from_str(src: &str) -> Result<Self, Self::Err> {
         Ok(Color::try_from(src).unwrap_or(Color::White))
     }

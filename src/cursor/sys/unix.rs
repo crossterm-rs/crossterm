@@ -16,11 +16,10 @@ use crate::{
 /// The top left cell is represented as `(0, 0)`.
 ///
 /// On unix systems, this function will block and possibly time out while
-/// [`crossterm::event::read`](crate::event::read) or [`crossterm::event::poll`](crate::event::poll) are being called.
+/// [`crossterm::event::read`](crate::event::read) or [`crossterm::event::poll`](crate::event::poll)
+/// are being called.
 ///
-/// Returns an error if the input reaches end of file (a dead terminal, or
-/// exhausted piped input): the position request cannot be answered, so this
-/// fails rather than spinning or hanging.
+/// Returns an error if the terminal input reaches end of file.
 pub fn position() -> io::Result<(u16, u16)> {
     if is_raw_mode_enabled() {
         read_position_raw()
@@ -40,8 +39,8 @@ fn read_position_raw() -> io::Result<(u16, u16)> {
     // Discard any buffered cursor-position replies from earlier `ESC[6n` requests so the
     // position returned below corresponds to the fresh request we are about to send.
     // Poll with a zero timeout to drain only already-available events without blocking.
-    while let Ok(true) = internal::poll(Some(Duration::ZERO), &CursorPositionFilter) {
-        let _ = internal::read(&CursorPositionFilter);
+    while internal::poll(Some(Duration::ZERO), &CursorPositionFilter)? {
+        internal::read(&CursorPositionFilter)?;
     }
 
     // Use `ESC [ 6 n` to and retrieve the cursor position.

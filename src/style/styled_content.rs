@@ -9,7 +9,7 @@ use super::{ContentStyle, PrintStyledContent};
 /// # Examples
 ///
 /// ```rust
-/// use crossterm::style::{style, Color, Attribute, Stylize};
+/// use crossterm::style::{Attribute, Color, Stylize, style};
 ///
 /// let styled = "Hello there"
 ///     .with(Color::Yellow)
@@ -27,28 +27,28 @@ pub struct StyledContent<D: Display> {
 }
 
 impl<D: Display> StyledContent<D> {
-    /// Creates a new `StyledContent`.
+    /// Creates a new [`StyledContent`].
     #[inline]
-    pub fn new(style: ContentStyle, content: D) -> StyledContent<D> {
+    pub const fn new(style: ContentStyle, content: D) -> StyledContent<D> {
         StyledContent { style, content }
     }
 
     /// Returns the content.
     #[inline]
-    pub fn content(&self) -> &D {
+    pub const fn content(&self) -> &D {
         &self.content
     }
 
     /// Returns the style.
     #[inline]
-    pub fn style(&self) -> &ContentStyle {
+    pub const fn style(&self) -> &ContentStyle {
         &self.style
     }
 
     /// Returns a mutable reference to the style, so that it can be further
     /// manipulated
     #[inline]
-    pub fn style_mut(&mut self) -> &mut ContentStyle {
+    pub const fn style_mut(&mut self) -> &mut ContentStyle {
         &mut self.style
     }
 }
@@ -66,12 +66,11 @@ impl<D: Display> AsMut<ContentStyle> for StyledContent<D> {
 
 impl<D: Display> Display for StyledContent<D> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        crate::command::execute_fmt(
-            f,
-            PrintStyledContent(StyledContent {
-                style: self.style,
-                content: &self.content,
-            }),
-        )
+        let command = PrintStyledContent(self.style.apply(&self.content));
+        #[cfg(windows)]
+        if !crate::Command::is_ansi_code_supported(&command) {
+            return crate::command::execute_fmt(f, command);
+        }
+        command.write_styled(f, |f| self.content.fmt(f))
     }
 }
