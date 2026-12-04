@@ -1,5 +1,5 @@
 use crossterm::Command;
-use crossterm::style::{PrintStyledContent, Stylize, force_color_output, style};
+use crossterm::style::{Color, PrintStyledContent, Stylize, force_color_output, style};
 
 // Exercise ANSI formatting even when a Windows test runner has no console.
 #[test]
@@ -44,5 +44,19 @@ fn styled_content_default_formatting_matches_command() {
         let mut output = String::new();
         PrintStyledContent(content).write_ansi(&mut output).unwrap();
         assert_eq!(format!("{content}"), output);
+    });
+}
+
+#[test]
+fn styled_content_resets_underline_color() {
+    temp_env::with_var("TERM", Some("xterm"), || {
+        force_color_output(true);
+
+        // Without an attribute there is no SGR 0, so the underline color must be reset with
+        // SGR 59, or it leaks into later underlined text.
+        assert_eq!(
+            format!("{}", style("hello").underline(Color::Red)),
+            "\x1b[58;5;9mhello\x1b[59m"
+        );
     });
 }
