@@ -7,11 +7,16 @@ pub struct PollTimeout {
     start: Instant,
 }
 
+/// Longest timeout handed to the OS. On macOS, `kevent` rejects timeouts above
+/// 100 million seconds (such as `Duration::MAX`) with `EINVAL`.
+/// Longer timeouts (over three years) are treated as "no timeout".
+const MAX_TIMEOUT: Duration = Duration::from_secs(100_000_000);
+
 impl PollTimeout {
     /// Constructs a new `PollTimeout` with the given optional `Duration`.
     pub fn new(timeout: Option<Duration>) -> PollTimeout {
         PollTimeout {
-            timeout,
+            timeout: timeout.filter(|timeout| *timeout <= MAX_TIMEOUT),
             start: Instant::now(),
         }
     }
@@ -43,12 +48,22 @@ impl PollTimeout {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::PollTimeout;
+    use super::{MAX_TIMEOUT, PollTimeout};
 
     #[test]
     pub fn test_timeout_without_duration_does_not_have_leftover() {
         let timeout = PollTimeout::new(None);
         assert_eq!(timeout.leftover(), None)
+    }
+
+    #[test]
+    pub fn test_huge_timeout_is_not_passed_to_the_os() {
+        let timeout = PollTimeout::new(Some(Duration::MAX));
+        assert_eq!(timeout.leftover(), None);
+        assert!(!timeout.elapsed());
+
+        let timeout = PollTimeout::new(Some(MAX_TIMEOUT));
+        assert!(timeout.leftover().is_some());
     }
 
     #[test]
