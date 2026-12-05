@@ -37,8 +37,8 @@ fn read_position_raw() -> io::Result<(u16, u16)> {
     // Hold the query lock until the reply is read, and discard stale replies (such as
     // a cursor position answering an earlier `ESC[6n`) so the position returned below
     // corresponds to the fresh request we are about to send.
-    let _queries = internal::lock_queries();
-    internal::drain_stale_replies()?;
+    let mut queries = internal::lock_queries();
+    internal::drain_stale_replies(&mut queries)?;
 
     // Use `ESC [ 6 n` to retrieve the cursor position.
     crate::event::write_query(b"\x1B[6n")?;

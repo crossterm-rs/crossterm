@@ -126,24 +126,18 @@ impl QueryBatch {
             matchers: self.matchers,
         };
 
-        let _queries = internal::lock_queries();
-        internal::drain_stale_replies()?;
+        let mut queries = internal::lock_queries();
+        internal::drain_stale_replies(&mut queries)?;
 
         let mut bytes: Vec<u8> = self.bytes.into_iter().flatten().collect();
         bytes.extend_from_slice(b"\x1B[c"); // DA1 sentinel
         crate::event::write_query(&bytes)?;
 
-        let mut replies = Replies::new(filter.matchers.len());
-        let deadline = Instant::now() + self.timeout;
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if !internal::poll(Some(remaining), &filter)? {
-                break;
-            }
-            if replies.take(&filter.matchers, internal::read(&filter)?) {
-                break;
-            }
-        }
+        let mut replies = Replies::new(filter.matchers.len(), queries.owed_sentinels);
+        let read = read_replies(&filter, &mut replies, Instant::now() + self.timeout);
+        // Also on error: whatever has not arrived is still on its way.
+        queries.owed_sentinels = replies.owed_sentinels();
+        read?;
 
         Ok(QueryResults {
             results: replies.results,
@@ -151,24 +145,53 @@ impl QueryBatch {
     }
 }
 
+/// Reads replies until the batch ends or `deadline` passes.
+fn read_replies(filter: &BatchFilter, replies: &mut Replies, deadline: Instant) -> io::Result<()> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if !internal::poll(Some(remaining), filter)? {
+            return Ok(());
+        }
+        if replies.take(&filter.matchers, internal::read(filter)?) {
+            return Ok(());
+        }
+    }
+}
+
 /// Matches a batch's replies to its queries. Replies carry no request id, so this relies on
 /// terminals answering in the order they were asked.
 struct Replies {
     results: Vec<Option<InternalEvent>>,
+    /// DA1 replies still owed to earlier batches; everything before them is theirs.
+    stale: usize,
+    ended: bool,
 }
 
 impl Replies {
-    fn new(queries: usize) -> Self {
+    fn new(queries: usize, stale: usize) -> Self {
         Self {
             results: vec![None; queries],
+            stale,
+            ended: false,
         }
+    }
+
+    /// The DA1 replies that have not arrived: earlier batches' and this one's sentinel.
+    fn owed_sentinels(&self) -> usize {
+        self.stale + usize::from(!self.ended)
     }
 
     /// Gives `event` to the earliest unanswered query whose matcher accepts it, and returns
     /// whether it is the DA1 sentinel that ends the batch. The sentinel is the last reply, so it
-    /// answers every query still waiting for DA1.
+    /// answers every query still waiting for DA1. An owed DA1 instead discards the replies taken
+    /// so far, which answered the batch that gave up on it.
     fn take(&mut self, matchers: &[Matcher], event: InternalEvent) -> bool {
         let is_da1 = matches!(event, InternalEvent::PrimaryDeviceAttributes(_));
+        if is_da1 && self.stale > 0 {
+            self.stale -= 1;
+            self.results.fill(None);
+            return false;
+        }
         for (matcher, result) in matchers.iter().zip(&mut self.results) {
             if result.is_none() && matcher(&event) {
                 *result = Some(event.clone());
@@ -177,6 +200,7 @@ impl Replies {
                 }
             }
         }
+        self.ended = is_da1;
         is_da1
     }
 }
@@ -203,18 +227,32 @@ mod tests {
 
     #[test]
     fn replies_go_to_the_earliest_waiting_query() {
+        // (case, queries, DA1 replies owed by earlier batches, replies, results, DA1 owed after)
+        type Case = (
+            &'static str,
+            Vec<Matcher>,
+            usize,
+            Vec<InternalEvent>,
+            Vec<Option<InternalEvent>>,
+            usize,
+        );
         #[rustfmt::skip]
-        let cases: Vec<(&str, Vec<Matcher>, Vec<InternalEvent>, Vec<Option<InternalEvent>>)> = vec![
-            ("repeated queries in order", vec![cpr_query(), cpr_query()], vec![cpr(1), cpr(2), da1()], vec![Some(cpr(1)), Some(cpr(2))]),
-            ("surplus reply dropped", vec![cpr_query()], vec![cpr(1), cpr(2), da1()], vec![Some(cpr(1))]),
-            ("sentinel answers all DA1 queries", vec![cpr_query(), da1_query(), da1_query()], vec![da1()], vec![None, Some(da1()), Some(da1())]),
+        let cases: Vec<Case> = vec![
+            ("repeated queries in order", vec![cpr_query(), cpr_query()], 0, vec![cpr(1), cpr(2), da1()], vec![Some(cpr(1)), Some(cpr(2))], 0),
+            ("surplus reply dropped", vec![cpr_query()], 0, vec![cpr(1), cpr(2), da1()], vec![Some(cpr(1))], 0),
+            ("sentinel answers all DA1 queries", vec![cpr_query(), da1_query(), da1_query()], 0, vec![da1()], vec![None, Some(da1()), Some(da1())], 0),
+            ("timeout owes the sentinel", vec![cpr_query()], 0, vec![cpr(1)], vec![Some(cpr(1))], 1),
+            ("replies before an owed DA1 discarded", vec![cpr_query()], 1, vec![cpr(1), da1(), cpr(2), da1()], vec![Some(cpr(2))], 0),
+            ("owed DA1 is not a DA1 answer", vec![da1_query()], 1, vec![da1()], vec![None], 1),
+            ("owed sentinels add up", vec![cpr_query()], 1, vec![cpr(1)], vec![Some(cpr(1))], 2),
         ];
-        for (name, matchers, events, expected) in cases {
-            let mut replies = Replies::new(matchers.len());
+        for (name, matchers, stale, events, expected, owed) in cases {
+            let mut replies = Replies::new(matchers.len(), stale);
             for event in events {
                 replies.take(&matchers, event);
             }
             assert_eq!(replies.results, expected, "{name}");
+            assert_eq!(replies.owed_sentinels(), owed, "{name}");
         }
     }
 }
