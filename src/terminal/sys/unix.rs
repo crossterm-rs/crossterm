@@ -219,6 +219,9 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
     use std::io::Write;
     use std::time::Duration;
 
+    let _queries = internal::lock_queries();
+    internal::drain_stale_replies()?;
+
     // This is the recommended method for testing support for the keyboard enhancement protocol.
     // We send a query for the flags supported by the terminal and then the primary device attributes
     // query. If we receive the primary device attributes response but not the keyboard enhancement

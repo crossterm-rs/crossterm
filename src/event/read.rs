@@ -143,6 +143,29 @@ impl InternalEventReader {
 
         result
     }
+
+    /// Removes the events `filter` accepts from the queue and from what the source already has
+    /// ready, without waiting, and returns them in order. Other events stay queued.
+    #[cfg(unix)]
+    pub(crate) fn drain<F>(&mut self, filter: &F) -> io::Result<Vec<InternalEvent>>
+    where
+        F: Filter,
+    {
+        if let Some(source) = self.source.as_mut() {
+            loop {
+                match source.try_read(Some(Duration::ZERO)) {
+                    Ok(Some(event)) => self.events.push_back(event),
+                    Ok(None) => break,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => break,
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        let (drained, kept): (VecDeque<_>, VecDeque<_>) =
+            self.events.drain(..).partition(|event| filter.eval(event));
+        self.events = kept;
+        Ok(drained.into())
+    }
 }
 
 #[cfg(test)]
@@ -423,6 +446,29 @@ mod tests {
         assert_eq!(reader.read(&InternalEventFilter).unwrap(), EVENT);
         assert!(reader.read(&InternalEventFilter).is_err());
         assert_eq!(reader.read(&InternalEventFilter).unwrap(), EVENT);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_drain_removes_replies_and_keeps_events_in_order() {
+        use super::super::filter::ReplyFilter;
+
+        let key = InternalEvent::Event(Event::FocusGained);
+        let resize = InternalEvent::Event(Event::Resize(10, 10));
+        let cursor = InternalEvent::CursorPosition(1, 2);
+        let da1 = InternalEvent::PrimaryDeviceAttributes(vec![62]);
+
+        let mut reader = InternalEventReader {
+            events: vec![key.clone(), cursor.clone()].into(),
+            source: Some(Box::new(FakeSource::with_events(&[
+                da1.clone(),
+                resize.clone(),
+            ]))),
+            skipped_events: Vec::new(),
+        };
+
+        assert_eq!(reader.drain(&ReplyFilter).unwrap(), vec![cursor, da1]);
+        assert_eq!(reader.events, vec![key, resize]);
     }
 
     #[derive(Default)]

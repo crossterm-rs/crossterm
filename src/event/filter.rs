@@ -46,6 +46,18 @@ impl Filter for PrimaryDeviceAttributesFilter {
     }
 }
 
+/// Matches terminal replies: everything [`EventFilter`] would not deliver.
+#[cfg(unix)]
+#[derive(Debug, Clone)]
+pub(crate) struct ReplyFilter;
+
+#[cfg(unix)]
+impl Filter for ReplyFilter {
+    fn eval(&self, event: &InternalEvent) -> bool {
+        !EventFilter.eval(event)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct EventFilter;
 

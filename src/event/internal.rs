@@ -25,6 +25,33 @@ fn try_lock_event_reader_for(
     ))
 }
 
+#[cfg(unix)]
+static QUERY_LOCK: Mutex<()> = parking_lot::const_mutex(());
+
+/// Serializes terminal queries (a write followed by waiting for the reply).
+///
+/// Replies carry no request id, and several queries share DA1 as their
+/// sentinel, so two queries in flight at once can take each other's replies.
+/// Every query holds this lock from before it writes until it has its reply.
+#[cfg(unix)]
+pub(crate) fn lock_queries() -> MutexGuard<'static, ()> {
+    QUERY_LOCK.lock()
+}
+
+/// Discards every queued terminal reply. User events are kept.
+///
+/// Must be called with [`lock_queries`] held: then no query is waiting, so any
+/// queued reply is stale (it arrived after its query timed out, or nothing
+/// asked for it) and would otherwise sit in the queue forever.
+#[cfg(unix)]
+pub(crate) fn drain_stale_replies() -> std::io::Result<()> {
+    // Another thread blocked in `event::read` holds the reader; its queue is left as is.
+    if let Some(mut reader) = try_lock_event_reader_for(Duration::ZERO) {
+        reader.drain(&crate::event::filter::ReplyFilter)?;
+    }
+    Ok(())
+}
+
 /// Polls to check if there are any `InternalEvent`s that can be read within the given duration.
 pub(crate) fn poll<F>(timeout: Option<Duration>, filter: &F) -> std::io::Result<bool>
 where
