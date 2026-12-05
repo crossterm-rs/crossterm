@@ -95,6 +95,26 @@ fn read_complete(fd: &FileDesc, buf: &mut [u8]) -> io::Result<Option<usize>> {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn macos_stdin_hung_up(fd: &FileDesc<'_>) -> io::Result<bool> {
+    use mio::{Events, Interest, Poll, Token, unix::SourceFd};
+
+    // Darwin select reports both VEOF and hangup as readable. Keep using select
+    // for the owned /dev/tty fallback, which kqueue cannot monitor reliably.
+    let FileDesc::Borrowed(stdin) = fd else {
+        return Ok(false);
+    };
+    let mut poll = Poll::new()?;
+    poll.registry().register(
+        &mut SourceFd(&stdin.as_raw_fd()),
+        Token(0),
+        Interest::READABLE,
+    )?;
+    let mut events = Events::with_capacity(1);
+    poll.poll(&mut events, Some(Duration::ZERO))?;
+    Ok(events.iter().any(|event| event.is_read_closed()))
+}
+
 impl EventSource for UnixInternalEventSource {
     fn try_read(&mut self, timeout: Option<Duration>) -> io::Result<Option<InternalEvent>> {
         let timeout = PollTimeout::new(timeout);
@@ -144,10 +164,15 @@ impl EventSource for UnixInternalEventSource {
             if fds[0].revents & POLLIN != 0 {
                 loop {
                     match read_complete(&self.tty, &mut self.tty_buffer)? {
-                        Some(0) if closed || !rustix::termios::isatty(&self.tty) => {
-                            return Err(io::ErrorKind::UnexpectedEof.into());
+                        Some(0) => {
+                            let eof = closed || !rustix::termios::isatty(&self.tty);
+                            #[cfg(target_os = "macos")]
+                            let eof = eof || macos_stdin_hung_up(&self.tty)?;
+                            if eof {
+                                return Err(io::ErrorKind::UnexpectedEof.into());
+                            }
+                            break;
                         }
-                        Some(0) => break,
                         Some(read_count) => {
                             self.parser.advance(
                                 &self.tty_buffer[..read_count],

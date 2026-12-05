@@ -43,7 +43,7 @@ event-stream = ["dep:futures-core", "events"]
 ## Enables [`serde`] for various types.
 serde = ["dep:serde", "bitflags/serde"]
 
-## Enables raw file descriptor polling / selecting instead of mio.
+## Uses raw file descriptor polling or selecting to wait for input.
 use-dev-tty = ["filedescriptor", "rustix/process"]
 
 ## Enables interacting with a host clipboard via [`clipboard`]
