@@ -363,10 +363,5 @@ fn parse_mouse_event_record(
         _ => None,
     };
 
-    Ok(kind.map(|kind| MouseEvent {
-        kind,
-        column: xpos,
-        row: ypos,
-        modifiers,
-    }))
+    Ok(kind.map(|kind| MouseEvent::new(kind, xpos, ypos, modifiers)))
 }
