@@ -125,70 +125,24 @@ fn query_keyboard_enhancement_flags_nonraw() -> io::Result<Option<KeyboardEnhanc
 
 #[cfg(feature = "events")]
 fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhancementFlags>> {
-    use crate::event::{
-        filter::{KeyboardEnhancementFlagsFilter, PrimaryDeviceAttributesFilter},
-        internal::{self, InternalEvent},
-    };
-    use std::io::Write;
-    use std::time::Duration;
-
-    let mut queries = internal::lock_queries();
-    internal::drain_stale_replies(&mut queries)?;
+    use crate::query::QueryBatch;
+    use crate::terminal::{QueryKeyboardEnhancementFlags, QueryPrimaryDeviceAttributes};
 
     // This is the recommended method for testing support for the keyboard enhancement protocol.
-    // We send a query for the flags supported by the terminal and then the primary device
-    // attributes query. If we receive the primary device attributes response but not the
-    // keyboard enhancement flags, none of the flags are supported.
+    // A terminal that answers DA1 but not the flags query doesn't support any flags.
     //
     // See <https://sw.kovidgoyal.net/kitty/keyboard-protocol/#detection-of-support-for-this-protocol>
+    let mut batch = QueryBatch::new();
+    let flags = batch.add(QueryKeyboardEnhancementFlags);
+    let da1 = batch.add(QueryPrimaryDeviceAttributes);
+    let results = batch.execute()?;
 
-    // ESC [ ? u        Query progressive keyboard enhancement flags (kitty protocol).
-    // ESC [ c          Query primary device attributes.
-    const QUERY: &[u8] = b"\x1B[?u\x1B[c";
-
-    let result = File::options()
-        .write(true)
-        .open("/dev/tty")
-        .and_then(|mut file| {
-            file.write_all(QUERY)?;
-            file.flush()
-        });
-    if result.is_err() {
-        let mut stdout = io::stdout();
-        stdout.write_all(QUERY)?;
-        stdout.flush()?;
+    if results.get(&da1)?.is_none() {
+        return Err(io::Error::other(
+            "The keyboard enhancement status could not be read within a normal duration",
+        ));
     }
-
-    loop {
-        match internal::poll(
-            Some(Duration::from_millis(2000)),
-            &KeyboardEnhancementFlagsFilter,
-        ) {
-            Ok(true) => {
-                match internal::read(&KeyboardEnhancementFlagsFilter) {
-                    // Replies before the last owed DA1 answer queries that timed out.
-                    Ok(reply) if queries.owed_sentinels > 0 => {
-                        if let InternalEvent::PrimaryDeviceAttributes(_) = reply {
-                            queries.owed_sentinels -= 1;
-                        }
-                    }
-                    Ok(InternalEvent::KeyboardEnhancementFlags(current_flags)) => {
-                        // Flush the PrimaryDeviceAttributes out of the event queue.
-                        internal::read(&PrimaryDeviceAttributesFilter).ok();
-                        return Ok(Some(current_flags));
-                    }
-                    _ => return Ok(None),
-                }
-            }
-            Ok(false) => {
-                queries.owed_sentinels += 1;
-                return Err(io::Error::other(
-                    "The keyboard enhancement status could not be read within a normal duration",
-                ));
-            }
-            Err(_) => {}
-        }
-    }
+    results.get(&flags)
 }
 
 #[cfg(test)]

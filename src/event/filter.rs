@@ -17,35 +17,6 @@ impl Filter for CursorPositionFilter {
     }
 }
 
-#[cfg(unix)]
-#[derive(Debug, Clone)]
-pub(crate) struct KeyboardEnhancementFlagsFilter;
-
-#[cfg(unix)]
-impl Filter for KeyboardEnhancementFlagsFilter {
-    fn eval(&self, event: &InternalEvent) -> bool {
-        // This filter checks for either a KeyboardEnhancementFlags response or
-        // a PrimaryDeviceAttributes response. If we receive the PrimaryDeviceAttributes
-        // response but not KeyboardEnhancementFlags, the terminal does not support
-        // progressive keyboard enhancement.
-        matches!(
-            *event,
-            InternalEvent::KeyboardEnhancementFlags(_) | InternalEvent::PrimaryDeviceAttributes(_)
-        )
-    }
-}
-
-#[cfg(unix)]
-#[derive(Debug, Clone)]
-pub(crate) struct PrimaryDeviceAttributesFilter;
-
-#[cfg(unix)]
-impl Filter for PrimaryDeviceAttributesFilter {
-    fn eval(&self, event: &InternalEvent) -> bool {
-        matches!(*event, InternalEvent::PrimaryDeviceAttributes(_))
-    }
-}
-
 /// Matches terminal replies: everything [`EventFilter`] would not deliver.
 #[cfg(unix)]
 #[derive(Debug, Clone)]
@@ -76,10 +47,7 @@ impl Filter for EventFilter {
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
-    use super::{
-        super::Event, CursorPositionFilter, EventFilter, Filter, InternalEvent,
-        KeyboardEnhancementFlagsFilter, PrimaryDeviceAttributesFilter,
-    };
+    use super::{super::Event, CursorPositionFilter, EventFilter, Filter, InternalEvent};
 
     #[derive(Debug, Clone)]
     pub(crate) struct InternalEventFilter;
@@ -94,27 +62,6 @@ mod tests {
     fn test_cursor_position_filter_filters_cursor_position() {
         assert!(!CursorPositionFilter.eval(&InternalEvent::Event(Event::Resize(10, 10))));
         assert!(CursorPositionFilter.eval(&InternalEvent::CursorPosition(0, 0)));
-    }
-
-    #[test]
-    fn test_keyboard_enhancement_status_filter_filters_keyboard_enhancement_status() {
-        assert!(!KeyboardEnhancementFlagsFilter.eval(&InternalEvent::Event(Event::Resize(10, 10))));
-        assert!(
-            KeyboardEnhancementFlagsFilter.eval(&InternalEvent::KeyboardEnhancementFlags(
-                crate::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-            ))
-        );
-        assert!(
-            KeyboardEnhancementFlagsFilter.eval(&InternalEvent::PrimaryDeviceAttributes(vec![]))
-        );
-    }
-
-    #[test]
-    fn test_primary_device_attributes_filter_filters_primary_device_attributes() {
-        assert!(!PrimaryDeviceAttributesFilter.eval(&InternalEvent::Event(Event::Resize(10, 10))));
-        assert!(
-            PrimaryDeviceAttributesFilter.eval(&InternalEvent::PrimaryDeviceAttributes(vec![]))
-        );
     }
 
     #[test]
