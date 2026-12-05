@@ -28,6 +28,8 @@
 
 - Add `EnableInBandResize`/`DisableInBandResize` (mode 2048): the terminal reports resizes in
   the input stream, read as `Event::Resize` in order with other input.
+- Add `MouseEvent::pixel_offset`, the pointer's position inside its cell in pixels, and
+  `MouseEvent::with_pixel_offset`.
 - Add `KeyEvent::with_kind`, `KeyEvent::with_state` and `MouseEvent::new` so key and mouse
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
