@@ -262,3 +262,68 @@ impl Command for PopKeyboardEnhancementFlags {
         false
     }
 }
+
+/// A command that makes the terminal report size changes in the input stream (mode 2048).
+///
+/// While enabled, the terminal sends its new size as input whenever it changes, and once right
+/// away. crossterm reads these reports as [`Event::Resize`], the same event `SIGWINCH` produces.
+/// Use it when a resize must be ordered with the input around it: a report arrives after every
+/// key typed before the resize and before every key typed after it, and it doesn't depend on
+/// signals reaching the process. Terminals without the mode ignore it, and resizes keep arriving
+/// through `SIGWINCH`.
+///
+/// Pair it with [`DisableInBandResize`]; the mode outlives the process otherwise. Supported by
+/// e.g. kitty, foot and Ghostty; see the
+/// [specification](https://gist.github.com/rockorager/e695fb2924d36b2bcf1fff4a3704bd83).
+/// On Windows it does nothing: resizes already arrive in order with the other input there.
+///
+/// ```no_run
+/// use std::io::stdout;
+/// use crossterm::event::{DisableInBandResize, EnableInBandResize};
+/// use crossterm::execute;
+///
+/// execute!(stdout(), EnableInBandResize)?;
+/// // ... read events; `Event::Resize` now arrives in order with keys and mouse events.
+/// execute!(stdout(), DisableInBandResize)?;
+/// # std::io::Result::Ok(())
+/// ```
+///
+/// [`Event::Resize`]: super::Event::Resize
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnableInBandResize;
+
+impl Command for EnableInBandResize {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?2048h"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        false
+    }
+}
+
+/// A command that stops in-band resize reports. See [`EnableInBandResize`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisableInBandResize;
+
+impl Command for DisableInBandResize {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?2048l"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        false
+    }
+}
