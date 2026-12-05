@@ -590,12 +590,12 @@ mod tests {
         KeyEvent::new_with_kind(KeyCode::Esc, KeyModifiers::empty(), KeyEventKind::Release);
     const ESC_REPEAT: KeyEvent =
         KeyEvent::new_with_kind(KeyCode::Esc, KeyModifiers::empty(), KeyEventKind::Repeat);
-    const MOUSE_CLICK: MouseEvent = MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: 1,
-        row: 1,
-        modifiers: KeyModifiers::empty(),
-    };
+    const MOUSE_CLICK: MouseEvent = MouseEvent::new(
+        MouseEventKind::Down(MouseButton::Left),
+        1,
+        1,
+        KeyModifiers::empty(),
+    );
 
     #[test]
     fn event_is() {
