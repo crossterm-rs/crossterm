@@ -219,8 +219,8 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
     use std::io::Write;
     use std::time::Duration;
 
-    let _queries = internal::lock_queries();
-    internal::drain_stale_replies()?;
+    let mut queries = internal::lock_queries();
+    internal::drain_stale_replies(&mut queries)?;
 
     // This is the recommended method for testing support for the keyboard enhancement protocol.
     // We send a query for the flags supported by the terminal and then the primary device attributes
@@ -253,6 +253,12 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
         ) {
             Ok(true) => {
                 match internal::read(&KeyboardEnhancementFlagsFilter) {
+                    // Replies before the last owed DA1 answer queries that timed out.
+                    Ok(reply) if queries.owed_sentinels > 0 => {
+                        if let InternalEvent::PrimaryDeviceAttributes(_) = reply {
+                            queries.owed_sentinels -= 1;
+                        }
+                    }
                     Ok(InternalEvent::KeyboardEnhancementFlags(current_flags)) => {
                         // Flush the PrimaryDeviceAttributes out of the event queue.
                         internal::read(&PrimaryDeviceAttributesFilter).ok();
@@ -262,6 +268,7 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
                 }
             }
             Ok(false) => {
+                queries.owed_sentinels += 1;
                 return Err(io::Error::new(
                     io::ErrorKind::Other,
                     "The keyboard enhancement status could not be read within a normal duration",
