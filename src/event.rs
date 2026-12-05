@@ -178,8 +178,9 @@ pub use stream::EventStream;
 #[cfg(feature = "bracketed-paste")]
 pub use commands::{DisableBracketedPaste, EnableBracketedPaste};
 pub use commands::{
-    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableFocusChange, DisableInBandResize, DisableMouseCapture, EnableFocusChange,
+    EnableInBandResize, EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 pub use key_code::{KeyCode, MediaKeyCode, ModifierKeyCode};
 pub use key_event::{KeyEvent, KeyEventKind, KeyEventState};
@@ -336,6 +337,10 @@ pub enum Event {
     Paste(String),
     /// A resize event with new dimensions after resize (columns, rows).
     /// **Note** that resize events can occur in batches.
+    ///
+    /// On Unix these come from `SIGWINCH`, and also from the terminal's own reports while
+    /// [`EnableInBandResize`] is on. Then the same size can arrive twice, and once when the mode
+    /// is enabled, so treat this event as "the size is now", not "the size changed".
     Resize(u16, u16),
 }
 

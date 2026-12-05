@@ -55,6 +55,8 @@
 //!     [`PopKeyboardEnhancementFlags`](event/struct.PopKeyboardEnhancementFlags.html)
 //!   - Mouse events - [`EnableMouseCapture`](event/struct.EnableMouseCapture.html),
 //!     [`DisableMouseCapture`](event/struct.DisableMouseCapture.html)
+//!   - Resize events - [`EnableInBandResize`](event/struct.EnableInBandResize.html),
+//!     [`DisableInBandResize`](event/struct.DisableInBandResize.html)
 //! - Module [`style`]
 //!   - Colors - [`SetForegroundColor`](style/struct.SetForegroundColor.html),
 //!     [`SetBackgroundColor`](style/struct.SetBackgroundColor.html),

@@ -26,6 +26,9 @@
 
 ## Added ⭐
 
+- Add `EnableInBandResize`/`DisableInBandResize` (mode 2048). The terminal then reports size
+  changes in the input stream, decoded as `Event::Resize`, so a resize is ordered with the keys
+  around it.
 - Add `KeyEvent::with_kind`, `KeyEvent::with_state` and `MouseEvent::new` so key and mouse
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be

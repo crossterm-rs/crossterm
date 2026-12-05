@@ -205,6 +205,9 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
                         b'~' => return parse_csi_special_key_code(buffer),
                         b'u' => return parse_csi_u_encoded_key_code(buffer),
                         b'R' => return parse_csi_cursor_position(buffer),
+                        b't' if buffer.starts_with(b"\x1B[48;") => {
+                            return parse_csi_in_band_resize(buffer);
+                        }
                         _ => return parse_csi_modifier_key_code(buffer),
                     }
                 }
@@ -224,6 +227,20 @@ where
         .ok_or_else(could_not_parse_event_error)?
         .parse::<T>()
         .map_err(|_| could_not_parse_event_error())
+}
+
+fn parse_csi_in_band_resize(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    // ESC [ 48 ; rows ; columns ; height_px ; width_px t
+    //
+    // Sent while mode 2048 is set. The pixel sizes are ignored: `Event::Resize` has no room for
+    // them, and the pty reports the same numbers through `window_size`.
+    let s = std::str::from_utf8(&buffer[5..buffer.len() - 1])
+        .map_err(|_| could_not_parse_event_error())?;
+    let mut split = s.split(';');
+    let rows = next_parsed::<u16>(&mut split)?;
+    let columns = next_parsed::<u16>(&mut split)?;
+
+    Ok(Some(InternalEvent::Event(Event::Resize(columns, rows))))
 }
 
 fn modifier_and_kind_parsed(iter: &mut dyn Iterator<Item = &str>) -> io::Result<(u8, u8)> {
@@ -1606,5 +1623,48 @@ mod tests {
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
+    }
+
+    #[test]
+    fn test_parse_csi_in_band_resize() {
+        let resize = |columns, rows| Ok(Some(InternalEvent::Event(Event::Resize(columns, rows))));
+        for (input, expected) in [
+            (&b"\x1B[48;24;80;480;800t"[..], resize(80, 24)),
+            // The pixel sizes are optional.
+            (b"\x1B[48;24;80t", resize(80, 24)),
+            (b"\x1B[48;24;80;;t", resize(80, 24)),
+            (b"\x1B[48;0;0t", resize(0, 0)),
+            (b"\x1B[48;65535;65535t", resize(65535, 65535)),
+            // Missing, empty, oversized or non-numeric sizes.
+            (b"\x1B[48t", Err(())),
+            (b"\x1B[48;t", Err(())),
+            (b"\x1B[48;24t", Err(())),
+            (b"\x1B[48;;80t", Err(())),
+            (b"\x1B[48;65536;80t", Err(())),
+            (b"\x1B[48;-1;80t", Err(())),
+            // Other window reports ending in `t` are not resizes.
+            (b"\x1B[8;24;80t", Err(())),
+            (b"\x1B[480;24;80t", Err(())),
+        ] {
+            assert_eq!(
+                parse_event(input, false).map_err(drop),
+                expected,
+                "{}",
+                input.escape_ascii()
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_csi_in_band_resize_split_reads() {
+        let report = b"\x1B[48;24;80;480;800t";
+        for end in 1..report.len() {
+            assert_eq!(
+                parse_event(&report[..end], true).unwrap(),
+                None,
+                "{}",
+                report[..end].escape_ascii()
+            );
+        }
     }
 }
