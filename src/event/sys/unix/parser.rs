@@ -73,3 +73,106 @@ impl Iterator for Parser {
         self.internal_events.pop_front()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Parser;
+    use crate::event::{
+        Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        internal::InternalEvent,
+    };
+
+    /// Input in the shapes a terminal sends it, each with the event it decodes to.
+    fn corpus() -> Vec<(&'static [u8], Option<InternalEvent>)> {
+        let key = |code, modifiers| {
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                code, modifiers,
+            ))))
+        };
+        let mut corpus = vec![
+            (&b"a"[..], key(KeyCode::Char('a'), KeyModifiers::NONE)),
+            ("é".as_bytes(), key(KeyCode::Char('é'), KeyModifiers::NONE)),
+            (
+                "😀".as_bytes(),
+                key(KeyCode::Char('😀'), KeyModifiers::NONE),
+            ),
+            (b"\r", key(KeyCode::Enter, KeyModifiers::NONE)),
+            (b"\x1Bb", key(KeyCode::Char('b'), KeyModifiers::ALT)),
+            (b"\x1B[A", key(KeyCode::Up, KeyModifiers::NONE)),
+            (b"\x1BOP", key(KeyCode::F(1), KeyModifiers::NONE)),
+            (b"\x1B[1;5C", key(KeyCode::Right, KeyModifiers::CONTROL)),
+            (b"\x1B[3~", key(KeyCode::Delete, KeyModifiers::NONE)),
+            (
+                b"\x1B[97;5u",
+                key(KeyCode::Char('a'), KeyModifiers::CONTROL),
+            ),
+            (
+                b"\x1B[<0;10;20M",
+                Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                    MouseEventKind::Down(MouseButton::Left),
+                    9,
+                    19,
+                    KeyModifiers::NONE,
+                )))),
+            ),
+            (b"\x1B[I", Some(InternalEvent::Event(Event::FocusGained))),
+            (b"\x1B[12;40R", Some(InternalEvent::CursorPosition(39, 11))),
+            // Malformed: dropped, without swallowing what follows.
+            (b"\x1B[1;x", None),
+        ];
+        #[cfg(feature = "bracketed-paste")]
+        corpus.push((
+            b"\x1B[200~pa\x1B[Aste\x1B[201~",
+            Some(InternalEvent::Event(Event::Paste("pa\x1B[Aste".into()))),
+        ));
+        corpus.push((b"z", key(KeyCode::Char('z'), KeyModifiers::NONE)));
+        corpus
+    }
+
+    /// Parses `input` as separate reads, cut at `cuts`, with nothing more pending after each.
+    fn read_in_pieces(input: &[u8], cuts: &[usize]) -> Vec<InternalEvent> {
+        let mut parser = Parser::default();
+        let mut start = 0;
+        for &end in cuts.iter().chain([&input.len()]) {
+            parser.advance(&input[start..end], false);
+            start = end;
+        }
+        parser.collect()
+    }
+
+    #[test]
+    fn events_do_not_depend_on_how_input_is_split_into_reads() {
+        let corpus = corpus();
+        let input: Vec<u8> = corpus
+            .iter()
+            .flat_map(|(bytes, _)| *bytes)
+            .copied()
+            .collect();
+        let expected: Vec<_> = corpus
+            .iter()
+            .filter_map(|(_, event)| event.clone())
+            .collect();
+
+        // A read that ends right after the ESC that starts a sequence is a lone Esc key: the
+        // bytes can't tell the two apart.
+        let mut ambiguous = vec![];
+        let mut start = 0;
+        for (bytes, _) in &corpus {
+            if bytes.len() > 1 && bytes[0] == b'\x1B' {
+                ambiguous.push(start + 1);
+            }
+            start += bytes.len();
+        }
+
+        assert_eq!(read_in_pieces(&input, &[]), expected);
+        for first in (1..input.len()).filter(|cut| !ambiguous.contains(cut)) {
+            for second in (first..input.len()).filter(|cut| !ambiguous.contains(cut)) {
+                assert_eq!(
+                    read_in_pieces(&input, &[first, second]),
+                    expected,
+                    "reads cut at {first} and {second}"
+                );
+            }
+        }
+    }
+}
