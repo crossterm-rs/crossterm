@@ -37,6 +37,8 @@
 
 ## Fixed 🐛
 
+- Fix an escape inside an incomplete escape sequence being dropped on Unix. It now starts the next
+  sequence, so Alt+`[` followed by an arrow key no longer arrives as `[` and `A`.
 - Fix `event::poll(Duration::ZERO)` never reading input with the `use-dev-tty` feature.
 - Fix the Unix input parser keeping a large paste's memory allocated for the rest of the process.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via

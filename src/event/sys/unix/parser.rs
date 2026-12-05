@@ -2,7 +2,12 @@
 
 use std::collections::VecDeque;
 
-use crate::event::{internal::InternalEvent, sys::unix::parse::parse_event};
+use crate::event::{
+    Event, KeyCode, KeyModifiers, internal::InternalEvent, sys::unix::parse::parse_event,
+};
+
+/// Starts a bracketed paste, which lasts until `ESC [ 201 ~`.
+const BRACKETED_PASTE_START: &[u8] = b"\x1B[200~";
 
 const INITIAL_BUFFER_CAPACITY: usize = 256;
 
@@ -50,6 +55,10 @@ impl Parser {
         for (idx, byte) in buffer.iter().enumerate() {
             let more = idx + 1 < buffer.len() || more;
 
+            if *byte == b'\x1B' && self.escape_ends_held_sequence() {
+                self.flush();
+                self.clear_buffer();
+            }
             self.buffer.push(*byte);
 
             match parse_event(&self.buffer, more) {
@@ -69,6 +78,51 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// Whether an escape arriving now can't belong to the sequence being held, so it starts the
+    /// next one and the held bytes were keys.
+    fn escape_ends_held_sequence(&self) -> bool {
+        match self.buffer.as_slice() {
+            // `ESC ESC` is Esc.
+            [] | [b'\x1B'] => false,
+            // A bracketed paste holds anything until its end marker.
+            held if held.starts_with(BRACKETED_PASTE_START) => false,
+            // CSI, SS3, or Alt plus an incomplete UTF-8 character.
+            [b'\x1B', b'[' | b'O' | 0x80.., ..] => true,
+            [b'\x1B', ..] => false,
+            // An incomplete UTF-8 character.
+            _ => true,
+        }
+    }
+
+    /// Reads the bytes being held as the keys they spell: `ESC` becomes Esc, or Alt plus the
+    /// next key, and the bytes after that are parsed again on their own.
+    fn flush(&mut self) {
+        let held = std::mem::replace(
+            &mut self.buffer,
+            Vec::with_capacity(INITIAL_BUFFER_CAPACITY),
+        );
+        let rest = match held.as_slice() {
+            [b'\x1B', next, rest @ ..] if next.is_ascii_graphic() => {
+                if let Ok(Some(InternalEvent::Event(Event::Key(mut key)))) =
+                    parse_event(&[*next], false)
+                {
+                    key.modifiers |= KeyModifiers::ALT;
+                    self.internal_events
+                        .push_back(InternalEvent::Event(Event::Key(key)));
+                }
+                rest
+            }
+            [b'\x1B', rest @ ..] => {
+                self.internal_events
+                    .push_back(InternalEvent::Event(Event::Key(KeyCode::Esc.into())));
+                rest
+            }
+            // An incomplete UTF-8 character, which spells no key.
+            _ => &[],
+        };
+        self.advance(rest, false);
     }
 
     fn clear_buffer(&mut self) {
@@ -94,6 +148,55 @@ mod tests {
         Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
         internal::InternalEvent,
     };
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> InternalEvent {
+        InternalEvent::Event(Event::Key(KeyEvent::new(code, modifiers)))
+    }
+
+    #[test]
+    fn an_escape_inside_an_incomplete_sequence_starts_the_next_one() {
+        let (alt, none) = (KeyModifiers::ALT, KeyModifiers::NONE);
+        let cases: &[(&[u8], &[InternalEvent])] = &[
+            // Alt+[, then an arrow key.
+            (
+                b"\x1B[\x1B[A",
+                &[key(KeyCode::Char('['), alt), key(KeyCode::Up, none)],
+            ),
+            (
+                b"\x1B[1;\x1B[B",
+                &[
+                    key(KeyCode::Char('['), alt),
+                    key(KeyCode::Char('1'), none),
+                    key(KeyCode::Char(';'), none),
+                    key(KeyCode::Down, none),
+                ],
+            ),
+            (
+                b"\x1BO\x1B[C",
+                &[
+                    key(KeyCode::Char('O'), alt | KeyModifiers::SHIFT),
+                    key(KeyCode::Right, none),
+                ],
+            ),
+            // A broken UTF-8 character.
+            (b"\xC3\x1B[D", &[key(KeyCode::Left, none)]),
+            // Alt plus a broken UTF-8 character.
+            (
+                b"\x1B\xC3\x1B[A",
+                &[key(KeyCode::Esc, none), key(KeyCode::Up, none)],
+            ),
+            // Alt+[, then Esc.
+            (
+                b"\x1B[\x1B",
+                &[key(KeyCode::Char('['), alt), key(KeyCode::Esc, none)],
+            ),
+        ];
+        for (input, expected) in cases {
+            let mut parser = Parser::default();
+            parser.advance(input, false);
+            assert_eq!(parser.collect::<Vec<_>>(), *expected, "{input:?}");
+        }
+    }
 
     /// Input in the shapes a terminal sends it, each with the event it decodes to.
     fn corpus() -> Vec<(&'static [u8], Option<InternalEvent>)> {
