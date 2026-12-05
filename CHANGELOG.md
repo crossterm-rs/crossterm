@@ -37,6 +37,12 @@
 
 ## Fixed 🐛
 
+- Fix the Unix event reader going deaf after a large paste (#1142). The reader
+  returned after the first 1 KiB chunk and the leftover bytes never raised
+  another readiness event, because the tty is registered with mio in
+  edge-triggered mode: the rest of the paste, and every key pressed after it,
+  stayed unread until something else wrote to the terminal. Paste larger than
+  a few KB could therefore stop the keyboard input for good.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
