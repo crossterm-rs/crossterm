@@ -159,6 +159,7 @@ macro_rules! impl_is_variant {
 
 pub(crate) mod filter;
 pub(crate) mod internal;
+pub(crate) mod pixel_mouse;
 pub(crate) mod read;
 pub(crate) mod source;
 #[cfg(feature = "event-stream")]
@@ -178,8 +179,9 @@ pub use stream::EventStream;
 #[cfg(feature = "bracketed-paste")]
 pub use commands::{DisableBracketedPaste, EnableBracketedPaste};
 pub use commands::{
-    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableFocusChange, DisableMouseCapture, DisablePixelMouse, EnableFocusChange,
+    EnableMouseCapture, EnablePixelMouse, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 pub use key_code::{KeyCode, MediaKeyCode, ModifierKeyCode};
 pub use key_event::{KeyEvent, KeyEventKind, KeyEventState};

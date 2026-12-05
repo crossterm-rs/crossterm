@@ -24,17 +24,18 @@ use super::KeyModifiers;
 pub struct MouseEvent {
     /// The kind of mouse event that was caused.
     pub kind: MouseEventKind,
-    /// The column that the event occurred on.
+    /// The column that the event occurred on, in cells even when the terminal reports pixels.
     pub column: u16,
-    /// The row that the event occurred on.
+    /// The row that the event occurred on, in cells even when the terminal reports pixels.
     pub row: u16,
     /// The key modifiers active when the event occurred.
     pub modifiers: KeyModifiers,
     /// The pointer's position inside its cell, in pixels from the cell's top-left corner
     /// `(x, y)`.
     ///
-    /// `Some` only when the terminal reports pixels. Use it for precision a cell can't give, such
-    /// as smooth dragging or hit-testing half-cell graphics.
+    /// `Some` only when the terminal reports pixels, after
+    /// [`EnablePixelMouse`](super::EnablePixelMouse). Use it for precision a cell can't give,
+    /// such as smooth dragging or hit-testing half-cell graphics.
     #[cfg_attr(feature = "serde", serde(default))]
     pub pixel_offset: Option<(u16, u16)>,
 }
