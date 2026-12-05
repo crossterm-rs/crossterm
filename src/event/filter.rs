@@ -4,6 +4,12 @@ use crate::event::internal::InternalEvent;
 pub(crate) trait Filter: Send + Sync + 'static {
     /// Returns whether the given event fulfills the filter.
     fn eval(&self, event: &InternalEvent) -> bool;
+
+    /// Whether the filter waits for the terminal's reply to a request. The escape timeout is
+    /// suspended while it does, because the reply may arrive in pieces.
+    fn awaits_reply(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(unix)]
@@ -50,6 +56,10 @@ impl Filter for PrimaryDeviceAttributesFilter {
 pub(crate) struct EventFilter;
 
 impl Filter for EventFilter {
+    fn awaits_reply(&self) -> bool {
+        false
+    }
+
     #[cfg(unix)]
     fn eval(&self, event: &InternalEvent) -> bool {
         matches!(*event, InternalEvent::Event(_))

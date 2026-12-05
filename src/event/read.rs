@@ -57,9 +57,14 @@ impl InternalEventReader {
         };
 
         let poll_timeout = PollTimeout::new(timeout);
+        let escape_timeout = if filter.awaits_reply() {
+            None
+        } else {
+            crate::event::escape_timeout()
+        };
 
         loop {
-            let maybe_event = match event_source.try_read(poll_timeout.leftover()) {
+            let maybe_event = match event_source.try_read(poll_timeout.leftover(), escape_timeout) {
                 Ok(None) => None,
                 Ok(Some(event)) => {
                     if filter.eval(&event) {
@@ -156,6 +161,44 @@ mod tests {
         fn eval(&self, _: &InternalEvent) -> bool {
             true
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn only_reads_awaiting_a_reply_suspend_the_escape_timeout() {
+        use std::{io::Write, thread};
+
+        use crate::event::{KeyCode, KeyModifiers, filter::EventFilter, source::unix::tests};
+
+        /// Reads the first event that passes `filter` while the cursor position reply
+        /// `ESC [ 5 ; 3 R` arrives in two pieces, far enough apart for the escape timeout to pass.
+        fn read_split_reply<F: Filter>(filter: &F) -> InternalEvent {
+            let (source, mut terminal) = tests::source();
+            let mut reader = InternalEventReader {
+                events: VecDeque::new(),
+                source: Some(Box::new(source)),
+                skipped_events: Vec::new(),
+            };
+            terminal.write_all(b"\x1B[").unwrap();
+            let rest = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                terminal.write_all(b"5;3R").unwrap();
+                terminal
+            });
+            assert!(reader.poll(Some(Duration::from_secs(5)), filter).unwrap());
+            let event = reader.read(filter).unwrap();
+            rest.join().unwrap();
+            event
+        }
+
+        assert_eq!(
+            read_split_reply(&CursorPositionFilter),
+            InternalEvent::CursorPosition(2, 4)
+        );
+        assert_eq!(
+            Some(read_split_reply(&EventFilter)),
+            tests::key(KeyCode::Char('['), KeyModifiers::ALT)
+        );
     }
 
     #[test]
@@ -455,7 +498,11 @@ mod tests {
     }
 
     impl EventSource for FakeSource {
-        fn try_read(&mut self, _timeout: Option<Duration>) -> io::Result<Option<InternalEvent>> {
+        fn try_read(
+            &mut self,
+            _timeout: Option<Duration>,
+            _escape_timeout: Option<Duration>,
+        ) -> io::Result<Option<InternalEvent>> {
             // Return error if set in case there's just one remaining event
             if self.events.len() == 1 {
                 if let Some(error) = self.error.take() {
