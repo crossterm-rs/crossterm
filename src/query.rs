@@ -11,9 +11,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::event::{
-    filter::Filter,
-    internal::{self, InternalEvent},
+use crate::{
+    Command, QueueableCommand,
+    event::{
+        filter::Filter,
+        internal::{self, InternalEvent},
+    },
 };
 
 /// A terminal capability query that can be issued via [`QueryBatch`].
@@ -65,6 +68,10 @@ impl Filter for BatchFilter {
 /// Reads until the DA1 reply arrives or the timeout expires; any queries that
 /// haven't responded by then are returned as `None`.
 ///
+/// Replies go to queries in the order they were added, so the same query can be added more than
+/// once; with a command [queued](Self::queue) in between, each one observes the terminal at its
+/// point in the batch.
+///
 /// Concrete query types are defined in capability modules (e.g. `colors`,
 /// `graphics`).
 ///
@@ -83,7 +90,7 @@ impl Filter for BatchFilter {
 pub struct QueryBatch {
     /// How long [`execute`](Self::execute) waits for the DA1 reply before giving up.
     pub timeout: Duration,
-    bytes: Vec<Vec<u8>>,
+    bytes: Vec<u8>,
     matchers: Vec<Matcher>,
 }
 
@@ -110,9 +117,9 @@ impl QueryBatch {
 
     /// Registers a query and returns a handle for retrieving its result.
     pub fn add<Q: TerminalQuery>(&mut self, query: Q) -> QueryHandle<Q::Response> {
-        let idx = self.bytes.len();
+        let idx = self.matchers.len();
         let q = query.clone();
-        self.bytes.push(query.query_bytes());
+        self.bytes.extend(query.query_bytes());
         self.matchers.push(Box::new(move |e| q.matches(e)));
         QueryHandle {
             idx,
@@ -120,8 +127,20 @@ impl QueryBatch {
         }
     }
 
+    /// Writes `command` at this point in the batch, between the queries added before and after
+    /// it.
+    ///
+    /// Use it to change what the following queries observe, such as printing text and then
+    /// asking where the cursor ended up (see [`QueryCursorPosition`](crate::cursor::QueryCursorPosition)).
+    /// The command must not ask the terminal anything itself: its reply would be taken for a
+    /// query's.
+    pub fn queue(&mut self, command: impl Command) -> io::Result<&mut Self> {
+        self.bytes.queue(command)?;
+        Ok(self)
+    }
+
     /// Sends all queries plus a DA1 sentinel and reads until the DA1 reply arrives.
-    pub fn execute(self) -> io::Result<QueryResults> {
+    pub fn execute(mut self) -> io::Result<QueryResults> {
         let filter = BatchFilter {
             matchers: self.matchers,
         };
@@ -129,9 +148,8 @@ impl QueryBatch {
         let mut queries = internal::lock_queries();
         internal::drain_stale_replies(&mut queries)?;
 
-        let mut bytes: Vec<u8> = self.bytes.into_iter().flatten().collect();
-        bytes.extend_from_slice(b"\x1B[c"); // DA1 sentinel
-        crate::event::write_query(&bytes)?;
+        self.bytes.extend_from_slice(b"\x1B[c"); // DA1 sentinel
+        crate::event::write_query(&self.bytes)?;
 
         let mut replies = Replies::new(filter.matchers.len(), queries.owed_sentinels);
         let read = read_replies(&filter, &mut replies, Instant::now() + self.timeout);
@@ -223,6 +241,15 @@ mod tests {
 
     fn da1_query() -> Matcher {
         Box::new(|e| matches!(e, InternalEvent::PrimaryDeviceAttributes(_)))
+    }
+
+    #[test]
+    fn queued_commands_are_written_between_queries() {
+        let mut batch = QueryBatch::new();
+        batch.add(crate::cursor::QueryCursorPosition);
+        batch.queue(crate::style::Print("ab")).unwrap();
+        batch.add(crate::cursor::QueryCursorPosition);
+        assert_eq!(batch.bytes, b"\x1B[6nab\x1B[6n");
     }
 
     #[test]
