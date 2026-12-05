@@ -38,6 +38,8 @@
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
+- Add `terminal::DecModeCommand`, the DEC private mode a command turns on (`Show`,
+  `EnterAlternateScreen`, `EnableBracketedPaste`, ...).
 
 ## Changed ⚙️
 

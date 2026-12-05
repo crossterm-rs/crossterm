@@ -101,10 +101,13 @@ use winapi::um::wincon::ENABLE_WRAP_AT_EOL_OUTPUT;
 use crate::Command;
 use crate::{csi, impl_display};
 
+mod mode;
 pub(crate) mod sys;
 
 #[cfg(feature = "events")]
 pub use sys::supports_keyboard_enhancement;
+
+pub use mode::DecModeCommand;
 
 /// Tells whether the raw mode is enabled.
 ///
