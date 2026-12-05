@@ -4,6 +4,12 @@ use std::collections::VecDeque;
 
 use crate::event::{internal::InternalEvent, sys::unix::parse::parse_event};
 
+const INITIAL_BUFFER_CAPACITY: usize = 256;
+
+/// The most capacity the buffer keeps between sequences. A bracketed paste grows it to the size
+/// of the paste, and it would otherwise stay that large for the rest of the process.
+const MAX_RETAINED_BUFFER_CAPACITY: usize = 64 * 1024;
+
 // Following `Parser` structure exists for two reasons:
 //
 //  * mimic anes Parser interface
@@ -24,7 +30,7 @@ impl Default for Parser {
             //
             // Probably not worth spending more time on this as "there's a plan"
             // to use the anes crate parser.
-            buffer: Vec::with_capacity(256),
+            buffer: Vec::with_capacity(INITIAL_BUFFER_CAPACITY),
             // TTY_BUFFER_SIZE is 1_024 bytes. How many ANSI escape sequences can
             // fit? What is an average sequence length? Let's guess here
             // and say that the average ANSI escape sequence length is 8 bytes. Thus
@@ -49,7 +55,7 @@ impl Parser {
             match parse_event(&self.buffer, more) {
                 Ok(Some(ie)) => {
                     self.internal_events.push_back(ie);
-                    self.buffer.clear();
+                    self.clear_buffer();
                 }
                 Ok(None) => {
                     // Event can't be parsed, because we don't have enough bytes for
@@ -59,9 +65,16 @@ impl Parser {
                     // Event can't be parsed (not enough parameters, parameter is not a number,
                     // ...). Clear the buffer and continue with another
                     // sequence.
-                    self.buffer.clear();
+                    self.clear_buffer();
                 }
             }
+        }
+    }
+
+    fn clear_buffer(&mut self) {
+        self.buffer.clear();
+        if self.buffer.capacity() > MAX_RETAINED_BUFFER_CAPACITY {
+            self.buffer.shrink_to(INITIAL_BUFFER_CAPACITY);
         }
     }
 }
@@ -174,5 +187,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[cfg(feature = "bracketed-paste")]
+    fn a_large_paste_does_not_stay_allocated() {
+        let mut parser = Parser::default();
+        parser.advance(b"\x1B[200~", true);
+        for _ in 0..1024 {
+            parser.advance(&[b'x'; 1024], true);
+        }
+        parser.advance(b"\x1B[201~", false);
+
+        assert!(matches!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Paste(text))) if text.len() == 1024 * 1024
+        ));
+        assert!(parser.buffer.capacity() <= super::MAX_RETAINED_BUFFER_CAPACITY);
     }
 }

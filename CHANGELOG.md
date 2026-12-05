@@ -37,6 +37,7 @@
 
 ## Fixed 🐛
 
+- Fix the Unix input parser keeping a large paste's memory allocated for the rest of the process.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
