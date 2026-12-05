@@ -45,6 +45,8 @@ pub struct EnableMouseCapture;
 
 impl Command for EnableMouseCapture {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        // SGR replaces pixel reports, if they were on.
+        super::pixel_mouse::set_enabled(false);
         f.write_str(concat!(
             // Normal tracking: Send mouse X & Y on button press and release
             csi!("?1000h"),
@@ -78,7 +80,10 @@ pub struct DisableMouseCapture;
 
 impl Command for DisableMouseCapture {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        super::pixel_mouse::set_enabled(false);
         f.write_str(concat!(
+            // Pixel reports, if EnablePixelMouse was written and DisablePixelMouse wasn't.
+            csi!("?1016l"),
             // The inverse commands of EnableMouseCapture, in reverse order.
             csi!("?1006l"),
             csi!("?1015l"),
@@ -91,6 +96,85 @@ impl Command for DisableMouseCapture {
     #[cfg(windows)]
     fn execute_winapi(&self) -> std::io::Result<()> {
         sys::windows::disable_mouse_capture()
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        false
+    }
+}
+
+/// A command that adds the pointer's position inside its cell to mouse events (mode 1016).
+///
+/// [`column`] and [`row`] stay cells, and [`MouseEvent::pixel_offset`] gets the pixel offset
+/// inside the cell. Write it after [`EnableMouseCapture`], which resets it.
+///
+/// crossterm converts the terminal's pixel reports to cells with the pixel size from
+/// [`window_size`]. Enable it only when the terminal supports the mode (it reports 1016 to
+/// DECRQM, as xterm and kitty do) and `window_size` reports a pixel size. Otherwise crossterm
+/// misreads the reports: cells as pixels, or pixels as huge columns.
+///
+/// crossterm reads pixels from the moment this command is written, so write it to the terminal
+/// you read events from. Pair it with [`DisablePixelMouse`]. Does nothing on Windows.
+///
+/// ```no_run
+/// use std::io::stdout;
+/// use crossterm::event::{
+///     DisableMouseCapture, DisablePixelMouse, EnableMouseCapture, EnablePixelMouse, Event,
+/// };
+/// use crossterm::{event, execute};
+///
+/// execute!(stdout(), EnableMouseCapture, EnablePixelMouse)?;
+/// if let Event::Mouse(mouse) = event::read()? {
+///     if let Some((x, y)) = mouse.pixel_offset {
+///         println!("cell {},{} at pixel {x},{y}", mouse.column, mouse.row);
+///     }
+/// }
+/// execute!(stdout(), DisablePixelMouse, DisableMouseCapture)?;
+/// # std::io::Result::Ok(())
+/// ```
+///
+/// [`column`]: super::MouseEvent::column
+/// [`row`]: super::MouseEvent::row
+/// [`MouseEvent::pixel_offset`]: super::MouseEvent::pixel_offset
+/// [`window_size`]: crate::terminal::window_size
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnablePixelMouse;
+
+impl Command for EnablePixelMouse {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        super::pixel_mouse::set_enabled(true);
+        f.write_str(csi!("?1016h"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        false
+    }
+}
+
+/// A command that undoes [`EnablePixelMouse`]. Mouse events keep coming, without pixel offsets.
+///
+/// [`DisableMouseCapture`] undoes it too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisablePixelMouse;
+
+impl Command for DisablePixelMouse {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        super::pixel_mouse::set_enabled(false);
+        // Resetting 1016 falls back to the X10 encoding, not to SGR; select SGR again as
+        // EnableMouseCapture does.
+        f.write_str(concat!(csi!("?1016l"), csi!("?1006h")))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> std::io::Result<()> {
+        Ok(())
     }
 
     #[cfg(windows)]
@@ -322,5 +406,23 @@ impl Command for DisableInBandResize {
     #[cfg(windows)]
     fn is_ansi_code_supported(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_commands_track_pixel_reports() {
+        fn write(command: impl Command) -> bool {
+            command.write_ansi(&mut String::new()).unwrap();
+            super::super::pixel_mouse::state::get()
+        }
+        assert!(write(EnablePixelMouse));
+        assert!(!write(DisablePixelMouse));
+        // Capture selects SGR whichever way it goes, replacing pixels.
+        assert!(write(EnablePixelMouse) && !write(EnableMouseCapture));
+        assert!(write(EnablePixelMouse) && !write(DisableMouseCapture));
     }
 }

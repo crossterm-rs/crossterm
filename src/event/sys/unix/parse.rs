@@ -738,6 +738,14 @@ pub(crate) fn parse_csi_normal_mouse(buffer: &[u8]) -> io::Result<Option<Interna
 }
 
 pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    parse_csi_sgr_mouse_in(buffer, crate::event::pixel_mouse::window())
+}
+
+/// Parses an SGR mouse report, reading its position as pixels in `pixel_window` if there is one.
+fn parse_csi_sgr_mouse_in(
+    buffer: &[u8],
+    pixel_window: Option<crate::event::pixel_mouse::Window>,
+) -> io::Result<Option<InternalEvent>> {
     // ESC [ < Cb ; Cx ; Cy (;) (M or m)
 
     assert!(buffer.starts_with(b"\x1B[<")); // ESC [ <
@@ -755,7 +763,8 @@ pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEv
 
     // See http://www.xfree86.org/current/ctlseqs.html#Mouse%20Tracking
     // The upper left character position on the terminal is denoted as 1,1.
-    // Subtract 1 to keep it synced with cursor
+    // Subtract 1 to keep it synced with cursor. Pixel positions (mode 1016) are read as 1-based
+    // too, as xterm sends them.
     let cx = next_parsed::<u16>(&mut split)?.saturating_sub(1);
     let cy = next_parsed::<u16>(&mut split)?.saturating_sub(1);
 
@@ -774,9 +783,14 @@ pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEv
         kind
     };
 
-    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
-        kind, cx, cy, modifiers,
-    )))))
+    let located = pixel_window.and_then(|w| crate::event::pixel_mouse::locate(cx, cy, w));
+    let event = match located {
+        Some((column, row, x, y)) => {
+            MouseEvent::new(kind, column, row, modifiers).with_pixel_offset(x, y)
+        }
+        None => MouseEvent::new(kind, cx, cy, modifiers),
+    };
+    Ok(Some(InternalEvent::Event(Event::Mouse(event))))
 }
 
 /// Cb is the byte of a mouse input that contains the button being used, the key modifiers being
@@ -1748,6 +1762,57 @@ mod tests {
                 None,
                 "{}",
                 report[..end].escape_ascii()
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_csi_sgr_mouse_pixels() {
+        use MouseButton::Left;
+        use MouseEventKind::{Down, Moved, Up};
+
+        // 80x24 cells of 10x20 pixels; reports are 1-based.
+        const PIXELS: Option<(u16, u16, u16, u16)> = Some((80, 24, 800, 480));
+        let at = |kind, column, row| MouseEvent::new(kind, column, row, KeyModifiers::empty());
+        for (input, window, expected) in [
+            (&b"\x1B[<0;26;46M"[..], None, at(Down(Left), 25, 45)),
+            (
+                b"\x1B[<0;26;46M",
+                PIXELS,
+                at(Down(Left), 2, 2).with_pixel_offset(5, 5),
+            ),
+            (
+                b"\x1B[<0;26;46m",
+                PIXELS,
+                at(Up(Left), 2, 2).with_pixel_offset(5, 5),
+            ),
+            (
+                b"\x1B[<35;26;46M",
+                PIXELS,
+                at(Moved, 2, 2).with_pixel_offset(5, 5),
+            ),
+            (
+                b"\x1B[<0;0;0M",
+                PIXELS,
+                at(Down(Left), 0, 0).with_pixel_offset(0, 0),
+            ),
+            (
+                b"\x1B[<0;65535;65535M",
+                PIXELS,
+                at(Down(Left), 79, 23).with_pixel_offset(9, 19),
+            ),
+            // Without a pixel size the report is read as cells.
+            (
+                b"\x1B[<0;26;46M",
+                Some((80, 24, 0, 0)),
+                at(Down(Left), 25, 45),
+            ),
+        ] {
+            assert_eq!(
+                parse_csi_sgr_mouse_in(input, window).unwrap(),
+                Some(InternalEvent::Event(Event::Mouse(expected))),
+                "{}",
+                input.escape_ascii()
             );
         }
     }

@@ -54,7 +54,9 @@
 //!     [`PushKeyboardEnhancementFlags`](event/struct.PushKeyboardEnhancementFlags.html),
 //!     [`PopKeyboardEnhancementFlags`](event/struct.PopKeyboardEnhancementFlags.html)
 //!   - Mouse events - [`EnableMouseCapture`](event/struct.EnableMouseCapture.html),
-//!     [`DisableMouseCapture`](event/struct.DisableMouseCapture.html)
+//!     [`DisableMouseCapture`](event/struct.DisableMouseCapture.html),
+//!     [`EnablePixelMouse`](event/struct.EnablePixelMouse.html),
+//!     [`DisablePixelMouse`](event/struct.DisablePixelMouse.html)
 //!   - Resize events - [`EnableInBandResize`](event/struct.EnableInBandResize.html),
 //!     [`DisableInBandResize`](event/struct.DisableInBandResize.html)
 //! - Module [`style`]
