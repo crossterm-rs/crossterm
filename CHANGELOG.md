@@ -28,6 +28,8 @@
 
 - Add `MouseEvent::pixel_offset`, the pointer's position inside its cell in pixels, and
   `MouseEvent::with_pixel_offset` to build one. It is `None` unless the terminal reports pixels.
+- Add `EnablePixelMouse`/`DisablePixelMouse` (SGR-Pixels, mode 1016). Mouse events keep
+  reporting cells and gain `MouseEvent::pixel_offset`, converted with the window's pixel size.
 - Add `KeyEvent::with_kind`, `KeyEvent::with_state` and `MouseEvent::new` so key and mouse
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
