@@ -52,6 +52,8 @@
 - Fix `Colors::from(Colored::UnderlineColor(_))` setting the background
   color. `Colors` has no underline field, so the color is now dropped
   instead of being applied to the background.
+- Write terminal queries (such as the cursor position query) to `/dev/tty` when stdout is redirected,
+  instead of into the pipe.
 
 # Version 0.29
 
