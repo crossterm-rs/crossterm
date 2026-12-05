@@ -37,6 +37,9 @@
 
 ## Fixed 🐛
 
+- Return an error instead of spinning or hanging when the tty is gone.
+- Surface dead-tty errors through the async `EventStream` instead of discarding them in
+  the background wake task, which left `event-stream` consumers stalled.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
@@ -52,6 +55,9 @@
 - Fix `Colors::from(Colored::UnderlineColor(_))` setting the background
   color. `Colors` has no underline field, so the color is now dropped
   instead of being applied to the background.
+- Keep unread Unix Mio input available after a wake or resize shares its
+  readiness batch. Incomplete input returns to polling instead of blocking
+  on a second read (#1173).
 
 # Version 0.29
 
