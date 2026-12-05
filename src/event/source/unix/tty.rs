@@ -117,7 +117,7 @@ impl EventSource for UnixInternalEventSource {
             make_pollfd(&self.wake_pipe.receiver),
         ];
 
-        while timeout.leftover().is_none_or(|t| !t.is_zero()) {
+        loop {
             // check if there are buffered events from the last read
             if let Some(event) = self.parser.next() {
                 return Ok(Some(event));
@@ -177,8 +177,11 @@ impl EventSource for UnixInternalEventSource {
                     "Poll operation was woken up by `Waker::wake`",
                 ));
             }
+
+            if timeout.leftover().is_some_and(|t| t.is_zero()) {
+                return Ok(None);
+            }
         }
-        Ok(None)
     }
 
     #[cfg(feature = "event-stream")]
