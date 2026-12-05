@@ -122,4 +122,10 @@ pub(crate) enum InternalEvent {
     /// DCS `ESC P > | <name> ESC \` response to an XTVERSION query (`ESC [ > q`).
     #[cfg(unix)]
     XtVersionResponse(String),
+    /// DCS `ESC P Ps $ r Pt ESC \\` response to a DECRQSS query (`ESC P $ q Pt ESC \\`).
+    ///
+    /// Holds `Pt`, the setting followed by the selector it answers, or `None` when the
+    /// terminal reports the request as invalid.
+    #[cfg(unix)]
+    SettingReport(Option<String>),
 }

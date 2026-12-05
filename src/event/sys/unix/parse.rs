@@ -901,6 +901,20 @@ fn parse_dcs(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         return Ok(Some(InternalEvent::XtVersionResponse(version)));
     }
 
+    // DECRQSS response: `ESC P Ps $ r Pt ESC \`.
+    //
+    // xterm and most terminals send `Ps = 1` for a valid request and `0` for an invalid one,
+    // which is the reverse of the VT420 documentation. Only an invalid request has an empty
+    // `Pt`, so decide on `Pt` and accept either digit.
+    if let Some(setting) = payload
+        .strip_prefix(b"1$r")
+        .or_else(|| payload.strip_prefix(b"0$r"))
+    {
+        let setting = std::str::from_utf8(setting).map_err(|_| could_not_parse_event_error())?;
+        let setting = (!setting.is_empty()).then(|| setting.to_owned());
+        return Ok(Some(InternalEvent::SettingReport(setting)));
+    }
+
     Err(could_not_parse_event_error())
 }
 
@@ -1688,6 +1702,30 @@ mod tests {
             parse_event(b"\x1BP>|kitty 0.36.4\x1B\\", false).unwrap(),
             Some(InternalEvent::XtVersionResponse("kitty 0.36.4".to_owned())),
         );
+    }
+
+    #[test]
+    fn test_parse_dcs_setting_report() {
+        let report =
+            |setting: Option<&str>| Some(InternalEvent::SettingReport(setting.map(str::to_owned)));
+        // Validity comes from the setting: xterm sends `1` for valid and `0` for invalid, the
+        // VT420 the reverse.
+        let cases: &[(&[u8], bool, Option<InternalEvent>)] = &[
+            (
+                b"\x1BP1$r0;38:2::1:2:3m\x1B\\",
+                false,
+                report(Some("0;38:2::1:2:3m")),
+            ),
+            (b"\x1BP1$r2 q\x1B\\", false, report(Some("2 q"))),
+            (b"\x1BP0$r1;24r\x1B\\", false, report(Some("1;24r"))),
+            (b"\x1BP0$r\x1B\\", false, report(None)),
+            (b"\x1BP1$r\x1B\\", false, report(None)),
+            (b"\x1BP1$r0m", true, None),
+            (b"\x1BP1$r0m\x1B", true, None),
+        ];
+        for (input, more, expected) in cases {
+            assert_eq!(parse_event(input, *more).unwrap(), *expected, "{input:?}");
+        }
     }
 
     #[test]

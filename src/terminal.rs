@@ -671,6 +671,118 @@ impl crate::query::TerminalQuery for QueryXtVersion {
     }
 }
 
+/// Query for the current value of a terminal setting via DECRQSS (`ESC P $ q Pt ESC \\`).
+///
+/// A setting is named by its selector: the intermediate and final characters of the control
+/// sequence that sets it, such as `m` for SGR or ` q` for the cursor style. The terminal answers
+/// with the parameters it would need to restore the setting, followed by the selector, for
+/// example `0;1;38:2::255:0:0m` for bold red truecolor text.
+///
+/// The response is that reply with the selector removed, or `None` if the terminal does not
+/// support DECRQSS, does not support the setting, or does not answer.
+///
+/// Reading a setting back shows what the terminal kept, not what was sent. Set a truecolor
+/// foreground and ask for SGR: a terminal that reduced it to its palette reports an indexed color
+/// or none, which is a direct test for truecolor support:
+///
+/// ```no_run
+/// # #[cfg(unix)] {
+/// use std::io::stdout;
+///
+/// use crossterm::execute;
+/// use crossterm::query::QueryBatch;
+/// use crossterm::style::{Color, ResetColor, SetForegroundColor};
+/// use crossterm::terminal::QuerySetting;
+///
+/// execute!(stdout(), SetForegroundColor(Color::Rgb { r: 1, g: 2, b: 3 }))?;
+/// let mut batch = QueryBatch::new();
+/// let sgr = batch.add(QuerySetting::GRAPHIC_RENDITION);
+/// let results = batch.execute()?;
+/// execute!(stdout(), ResetColor)?;
+///
+/// let truecolor = results
+///     .get(&sgr)?
+///     .map_or(false, |sgr| sgr.contains("2:1:2:3") || sgr.contains("2;1;2;3"));
+/// # }
+/// # Ok::<(), std::io::Error>(())
+/// ```
+///
+/// Terminal multiplexers answer for their own emulation, not for the terminal they run in.
+#[cfg(all(unix, feature = "events"))]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct QuerySetting {
+    selector: std::borrow::Cow<'static, str>,
+}
+
+#[cfg(all(unix, feature = "events"))]
+impl QuerySetting {
+    /// Character attributes and colors (SGR, selector `m`).
+    pub const GRAPHIC_RENDITION: Self = Self::from_static("m");
+    /// The cursor style (DECSCUSR, selector ` q`).
+    pub const CURSOR_STYLE: Self = Self::from_static(" q");
+    /// The top and bottom margins of the scrolling region (DECSTBM, selector `r`).
+    pub const TOP_BOTTOM_MARGINS: Self = Self::from_static("r");
+    /// The left and right margins of the scrolling region (DECSLRM, selector `s`).
+    pub const LEFT_RIGHT_MARGINS: Self = Self::from_static("s");
+    /// The conformance level (DECSCL, selector `"p`).
+    pub const CONFORMANCE_LEVEL: Self = Self::from_static("\"p");
+
+    const fn from_static(selector: &'static str) -> Self {
+        Self {
+            selector: std::borrow::Cow::Borrowed(selector),
+        }
+    }
+
+    /// Queries the setting with the given selector.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `selector` is empty or contains a control character, which would end the
+    /// request early.
+    pub fn new(selector: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        let selector = selector.into();
+        assert!(
+            !selector.is_empty() && !selector.chars().any(char::is_control),
+            "a DECRQSS selector must be non-empty and free of control characters"
+        );
+        Self { selector }
+    }
+}
+
+#[cfg(all(unix, feature = "events"))]
+#[allow(private_interfaces)]
+impl crate::query::TerminalQuery for QuerySetting {
+    type Response = Option<String>;
+
+    fn query_bytes(&self) -> Vec<u8> {
+        format!("\x1BP$q{}\x1B\\", self.selector).into_bytes()
+    }
+
+    fn matches(&self, event: &crate::event::internal::InternalEvent) -> bool {
+        // A reply names the setting it answers, except when it rejects the request. Replies
+        // arrive in request order, so a rejection belongs to the earliest unanswered query.
+        match event {
+            crate::event::internal::InternalEvent::SettingReport(Some(setting)) => {
+                setting.ends_with(&*self.selector)
+            }
+            crate::event::internal::InternalEvent::SettingReport(None) => true,
+            _ => false,
+        }
+    }
+
+    fn extract(
+        &self,
+        event: Option<crate::event::internal::InternalEvent>,
+    ) -> std::io::Result<Self::Response> {
+        match event {
+            Some(crate::event::internal::InternalEvent::SettingReport(Some(setting))) => {
+                Ok(setting.strip_suffix(&*self.selector).map(str::to_owned))
+            }
+            _ => Ok(None),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{io::stdout, thread, time};
@@ -678,6 +790,54 @@ mod tests {
     use crate::execute;
 
     use super::*;
+
+    #[cfg(all(unix, feature = "events"))]
+    mod query_setting {
+        use crate::{event::internal::InternalEvent, query::TerminalQuery, terminal::QuerySetting};
+
+        fn report(setting: &str) -> InternalEvent {
+            InternalEvent::SettingReport(Some(setting.to_owned()))
+        }
+
+        #[test]
+        fn requests_the_selector() {
+            assert_eq!(
+                QuerySetting::GRAPHIC_RENDITION.query_bytes(),
+                b"\x1BP$qm\x1B\\"
+            );
+            assert_eq!(QuerySetting::CURSOR_STYLE.query_bytes(), b"\x1BP$q q\x1B\\");
+        }
+
+        #[test]
+        fn matches_only_its_own_setting_or_a_rejection() {
+            let sgr = QuerySetting::GRAPHIC_RENDITION;
+            assert!(sgr.matches(&report("0;1m")));
+            assert!(!sgr.matches(&report("2 q")));
+            assert!(sgr.matches(&InternalEvent::SettingReport(None)));
+            assert!(!sgr.matches(&InternalEvent::CursorPosition(0, 0)));
+        }
+
+        #[test]
+        fn extracts_the_parameters() {
+            let sgr = QuerySetting::GRAPHIC_RENDITION;
+            assert_eq!(
+                sgr.extract(Some(report("0;38:2::1:2:3m"))).unwrap(),
+                Some("0;38:2::1:2:3".to_owned())
+            );
+            assert_eq!(
+                sgr.extract(Some(InternalEvent::SettingReport(None)))
+                    .unwrap(),
+                None
+            );
+            assert_eq!(sgr.extract(None).unwrap(), None);
+        }
+
+        #[test]
+        #[should_panic = "DECRQSS selector"]
+        fn rejects_a_selector_that_would_end_the_request() {
+            QuerySetting::new("m\x1B\\");
+        }
+    }
 
     // Test is disabled, because it's failing on Travis CI
     #[test]
