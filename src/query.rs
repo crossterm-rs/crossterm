@@ -124,10 +124,8 @@ impl QueryBatch {
             matchers: self.matchers,
         };
 
-        // Drain any stale responses from prior queries.
-        while internal::poll(Some(Duration::ZERO), &filter)? {
-            internal::read(&filter)?;
-        }
+        let _queries = internal::lock_queries();
+        internal::drain_stale_replies()?;
 
         let mut bytes: Vec<u8> = self.bytes.into_iter().flatten().collect();
         bytes.extend_from_slice(b"\x1B[c"); // DA1 sentinel

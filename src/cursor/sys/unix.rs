@@ -34,12 +34,11 @@ fn read_position() -> io::Result<(u16, u16)> {
 }
 
 fn read_position_raw() -> io::Result<(u16, u16)> {
-    // Discard any buffered cursor-position replies from earlier `ESC[6n` requests so the
-    // position returned below corresponds to the fresh request we are about to send.
-    // Poll with a zero timeout to drain only already-available events without blocking.
-    while let Ok(true) = internal::poll(Some(Duration::ZERO), &CursorPositionFilter) {
-        let _ = internal::read(&CursorPositionFilter);
-    }
+    // Hold the query lock until the reply is read, and discard stale replies (such as
+    // a cursor position answering an earlier `ESC[6n`) so the position returned below
+    // corresponds to the fresh request we are about to send.
+    let _queries = internal::lock_queries();
+    internal::drain_stale_replies()?;
 
     // Use `ESC [ 6 n` to retrieve the cursor position.
     crate::event::write_query(b"\x1B[6n")?;

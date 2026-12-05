@@ -54,6 +54,8 @@
   instead of being applied to the background.
 - Write terminal queries (such as the cursor position query) to `/dev/tty` when stdout is redirected,
   instead of into the pipe.
+- Serialize terminal queries (`cursor::position`, `query_keyboard_enhancement_flags`) so concurrent
+  callers can't take each other's replies, and discard stale replies instead of queueing them forever.
 
 # Version 0.29
 
