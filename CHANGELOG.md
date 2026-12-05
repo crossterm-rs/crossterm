@@ -30,10 +30,15 @@
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
+- Add `event::set_escape_timeout`, how long an incomplete escape sequence waits for more input
+  before it is read as keys.
 
 ## Changed ⚙️
 
 - Migrate the crate to the Rust 2024 edition. This does not raise the MSRV beyond Rust 1.85.
+- On Unix, read an incomplete escape sequence as keys once no more input arrives within the escape
+  timeout (50 ms by default). Alt+`[` used to wait for the next key, and usually both were lost.
+  The timeout doesn't apply while crossterm waits for a reply from the terminal.
 
 ## Fixed 🐛
 

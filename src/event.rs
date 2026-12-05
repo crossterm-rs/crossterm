@@ -191,6 +191,34 @@ use std::time::Duration;
 
 use std::hash::Hash;
 
+static ESCAPE_TIMEOUT: parking_lot::Mutex<Option<Duration>> =
+    parking_lot::const_mutex(Some(Duration::from_millis(50)));
+
+/// Sets how long an incomplete escape sequence waits for more input before it is read as keys.
+///
+/// Alt+`[` sends `ESC [`, which is also how arrow keys and most other sequences start. When no
+/// more input arrives within the escape timeout, the held bytes are read as the keys they spell,
+/// like vim's `ttimeoutlen`. The default is 50 ms; `None` waits for more input indefinitely.
+///
+/// Raise it if sequences arrive split over a slow connection and turn into stray keys. Reads
+/// that wait for a reply from the terminal, such as [`cursor::position`], ignore it, since the
+/// reply may arrive in pieces. This has no effect on Windows, where keys don't arrive as bytes.
+///
+/// [`cursor::position`]: crate::cursor::position
+///
+/// ```no_run
+/// use std::time::Duration;
+///
+/// crossterm::event::set_escape_timeout(Some(Duration::from_millis(200)));
+/// ```
+pub fn set_escape_timeout(timeout: Option<Duration>) {
+    *ESCAPE_TIMEOUT.lock() = timeout;
+}
+
+pub(crate) fn escape_timeout() -> Option<Duration> {
+    *ESCAPE_TIMEOUT.lock()
+}
+
 /// Checks if there is an [`Event`] available.
 ///
 /// Returns `Ok(true)` if an [`Event`] is available otherwise it returns

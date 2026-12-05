@@ -1,9 +1,14 @@
-use std::{io, os::unix::net::UnixStream, time::Duration};
+use std::{
+    io,
+    os::unix::net::UnixStream,
+    time::{Duration, Instant},
+};
 
 use rustix::fd::{AsFd, AsRawFd};
 
 use signal_hook::low_level::pipe;
 
+use super::wait_for;
 use crate::event::Event;
 use crate::event::timeout::PollTimeout;
 use filedescriptor::{POLLIN, poll, pollfd};
@@ -93,7 +98,11 @@ fn read_complete(fd: &FileDesc, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 impl EventSource for UnixInternalEventSource {
-    fn try_read(&mut self, timeout: Option<Duration>) -> io::Result<Option<InternalEvent>> {
+    fn try_read(
+        &mut self,
+        timeout: Option<Duration>,
+        escape_timeout: Option<Duration>,
+    ) -> io::Result<Option<InternalEvent>> {
         let timeout = PollTimeout::new(timeout);
 
         fn make_pollfd<F: AsRawFd>(fd: &F) -> pollfd {
@@ -122,7 +131,11 @@ impl EventSource for UnixInternalEventSource {
             if let Some(event) = self.parser.next() {
                 return Ok(Some(event));
             }
-            match poll(&mut fds, timeout.leftover()) {
+            let wait = wait_for(
+                timeout.leftover(),
+                self.parser.escape_deadline(escape_timeout),
+            );
+            match poll(&mut fds, wait) {
                 Err(filedescriptor::Error::Poll(e)) | Err(filedescriptor::Error::Io(e)) => {
                     match e.kind() {
                         // retry on EINTR
@@ -137,13 +150,20 @@ impl EventSource for UnixInternalEventSource {
                 }
                 Ok(_) => (),
             };
-            if fds[0].revents & POLLIN != 0 {
+            if fds[0].revents & POLLIN == 0 {
+                // Nothing more arrived in time: what is held has stalled.
+                self.parser.expire(Instant::now(), escape_timeout);
+                if let Some(event) = self.parser.next() {
+                    return Ok(Some(event));
+                }
+            } else {
                 loop {
                     let read_count = read_complete(&self.tty, &mut self.tty_buffer)?;
                     if read_count > 0 {
                         self.parser.advance(
                             &self.tty_buffer[..read_count],
                             read_count == TTY_BUFFER_SIZE,
+                            Instant::now(),
                         );
                     }
 

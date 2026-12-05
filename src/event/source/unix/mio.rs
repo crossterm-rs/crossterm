@@ -1,4 +1,7 @@
-use std::{io, time::Duration};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
 
 use mio::{Events, Interest, Poll, Token, unix::SourceFd};
 use signal_hook_mio::v1_0::Signals;
@@ -10,6 +13,8 @@ use crate::event::{
     timeout::PollTimeout,
 };
 use crate::terminal::sys::file_descriptor::{FileDesc, tty_fd};
+
+use super::wait_for;
 
 // Tokens to identify file descriptor
 const TTY_TOKEN: Token = Token(0);
@@ -66,7 +71,11 @@ impl UnixInternalEventSource {
 }
 
 impl EventSource for UnixInternalEventSource {
-    fn try_read(&mut self, timeout: Option<Duration>) -> io::Result<Option<InternalEvent>> {
+    fn try_read(
+        &mut self,
+        timeout: Option<Duration>,
+        escape_timeout: Option<Duration>,
+    ) -> io::Result<Option<InternalEvent>> {
         if let Some(event) = self.parser.next() {
             return Ok(Some(event));
         }
@@ -74,7 +83,11 @@ impl EventSource for UnixInternalEventSource {
         let timeout = PollTimeout::new(timeout);
 
         loop {
-            if let Err(e) = self.poll.poll(&mut self.events, timeout.leftover()) {
+            let wait = wait_for(
+                timeout.leftover(),
+                self.parser.escape_deadline(escape_timeout),
+            );
+            if let Err(e) = self.poll.poll(&mut self.events, wait) {
                 // Mio will throw an interrupted error in case of cursor position retrieval. We need
                 // to retry until it succeeds. Previous versions of Mio (< 0.7)
                 // would automatically retry the poll call if it was interrupted (if EINTR was
@@ -87,8 +100,16 @@ impl EventSource for UnixInternalEventSource {
             };
 
             if self.events.is_empty() {
-                // No readiness events = timeout
-                return Ok(None);
+                // The caller's timeout or the held sequence's deadline passed with nothing left to
+                // read, so what is held has stalled.
+                self.parser.expire(Instant::now(), escape_timeout);
+                if let Some(event) = self.parser.next() {
+                    return Ok(Some(event));
+                }
+                if timeout.leftover().is_some_and(|t| t.is_zero()) {
+                    return Ok(None);
+                }
+                continue;
             }
 
             for token in self.events.iter().map(|x| x.token()) {
@@ -101,6 +122,7 @@ impl EventSource for UnixInternalEventSource {
                                         self.parser.advance(
                                             &self.tty_buffer[..read_count],
                                             read_count == TTY_BUFFER_SIZE,
+                                            Instant::now(),
                                         );
                                     }
                                 }
