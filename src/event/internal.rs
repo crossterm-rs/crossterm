@@ -122,4 +122,9 @@ pub(crate) enum InternalEvent {
     /// DCS `ESC P > | <name> ESC \` response to an XTVERSION query (`ESC [ > q`).
     #[cfg(unix)]
     XtVersionResponse(String),
+    /// DCS `ESC P 1 + r <name>=<value> ESC \` (or `ESC P 0 + r <name> ESC \`)
+    /// response to an XTGETTCAP query. Name and value are hex-decoded; the value
+    /// is `None` when the terminal doesn't know the capability.
+    #[cfg(unix)]
+    TermcapResponse { name: String, value: Option<String> },
 }

@@ -901,7 +901,52 @@ fn parse_dcs(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         return Ok(Some(InternalEvent::XtVersionResponse(version)));
     }
 
+    // XTGETTCAP response: `ESC P 1 + r <hex name> = <hex value> ESC \\` when the
+    // capability is known, `ESC P 0 + r <hex name> ESC \\` when it is not.
+    if let Some(reply) = payload.strip_prefix(b"1+r") {
+        let (name, value) = match reply.iter().position(|&b| b == b'=') {
+            Some(eq) => (&reply[..eq], &reply[eq + 1..]),
+            None => (reply, &b""[..]),
+        };
+        return Ok(Some(InternalEvent::TermcapResponse {
+            name: decode_termcap_name(name)?,
+            value: Some(String::from_utf8_lossy(&decode_hex(value)?).into_owned()),
+        }));
+    }
+    if let Some(name) = payload.strip_prefix(b"0+r") {
+        return Ok(Some(InternalEvent::TermcapResponse {
+            name: decode_termcap_name(name)?,
+            value: None,
+        }));
+    }
+
     Err(could_not_parse_event_error())
+}
+
+/// Decodes a hex-encoded XTGETTCAP capability name (`"524742"` -> `"RGB"`).
+///
+/// Some terminals answer an unknown capability with a bare `DCS 0 + r ST`; with
+/// no name it can't be matched to a query, so it is rejected.
+fn decode_termcap_name(hex: &[u8]) -> io::Result<String> {
+    if hex.is_empty() {
+        return Err(could_not_parse_event_error());
+    }
+    String::from_utf8(decode_hex(hex)?).map_err(|_| could_not_parse_event_error())
+}
+
+/// Decodes hex-encoded bytes (upper or lower case) as used by XTGETTCAP.
+fn decode_hex(hex: &[u8]) -> io::Result<Vec<u8>> {
+    if hex.len() % 2 != 0 {
+        return Err(could_not_parse_event_error());
+    }
+    hex.chunks_exact(2)
+        .map(|pair| {
+            std::str::from_utf8(pair)
+                .ok()
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                .ok_or_else(could_not_parse_event_error)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1699,5 +1744,40 @@ mod tests {
     #[test]
     fn test_parse_dcs_unknown_rejected() {
         assert!(parse_event(b"\x1BPXfoo\x1B\\", false).is_err());
+    }
+
+    #[test]
+    fn test_parse_dcs_xtgettcap() {
+        let cap = |name: &str, value: Option<&str>| {
+            Some(InternalEvent::TermcapResponse {
+                name: name.to_owned(),
+                value: value.map(str::to_owned),
+            })
+        };
+        let cases: &[(&[u8], Option<InternalEvent>)] = &[
+            (b"\x1BP1+r524742\x1B\\", cap("RGB", Some(""))),
+            (
+                b"\x1BP1+r636F6C6F7273=323536\x1B\\",
+                cap("colors", Some("256")),
+            ),
+            (
+                b"\x1BP1+r636f6c6f7273=323536\x1B\\",
+                cap("colors", Some("256")),
+            ),
+            (b"\x1BP1+r524742=FF\x1B\\", cap("RGB", Some("\u{FFFD}"))),
+            (b"\x1BP0+r536D756C78\x1B\\", cap("Smulx", None)),
+            // Malformed: a name that isn't UTF-8, odd or non-hex digits, no name to match.
+            (b"\x1BP1+rFF\x1B\\", None),
+            (b"\x1BP1+r52474\x1B\\", None),
+            (b"\x1BP1+rZZ\x1B\\", None),
+            (b"\x1BP0+r\x1B\\", None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                parse_event(input, false).ok().flatten(),
+                *expected,
+                "{input:?}"
+            );
+        }
     }
 }
