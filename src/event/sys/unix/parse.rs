@@ -6,6 +6,7 @@ use crate::event::{
 };
 
 use crate::event::internal::InternalEvent;
+use crate::terminal::DecModeStatus;
 
 // Event parsing
 //
@@ -181,6 +182,7 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         b'?' => match buffer[buffer.len() - 1] {
             b'u' => return parse_csi_keyboard_enhancement_flags(buffer),
             b'c' => return parse_csi_primary_device_attributes(buffer),
+            b'y' => return parse_csi_dec_mode_report(buffer),
             // A final byte we have no parser for still ends the sequence.
             // Returning Ok(None) here wedges the reader and swallows later input (#1104).
             0x40..=0x7E => return Err(could_not_parse_event_error()),
@@ -324,6 +326,29 @@ fn parse_csi_primary_device_attributes(buffer: &[u8]) -> io::Result<Option<Inter
         .collect::<io::Result<Vec<u16>>>()?;
 
     Ok(Some(InternalEvent::PrimaryDeviceAttributes(params)))
+}
+
+fn parse_csi_dec_mode_report(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    // ESC [ ? mode ; status $ y
+    let params = buffer[3..buffer.len() - 1]
+        .strip_suffix(b"$")
+        .ok_or_else(could_not_parse_event_error)?;
+    let s = std::str::from_utf8(params).map_err(|_| could_not_parse_event_error())?;
+    let mut split = s.split(';');
+    let mode = next_parsed::<u16>(&mut split)?;
+    let status = match next_parsed::<u8>(&mut split)? {
+        0 => DecModeStatus::NotRecognized,
+        1 => DecModeStatus::Set,
+        2 => DecModeStatus::Reset,
+        3 => DecModeStatus::PermanentlySet,
+        4 => DecModeStatus::PermanentlyReset,
+        _ => return Err(could_not_parse_event_error()),
+    };
+    if split.next().is_some() {
+        return Err(could_not_parse_event_error());
+    }
+
+    Ok(Some(InternalEvent::DecModeReport(mode, status)))
 }
 
 fn parse_modifiers(mask: u8) -> KeyModifiers {
@@ -1653,9 +1678,9 @@ mod tests {
 
     #[test]
     fn test_unrecognised_csi_private_mode_is_error_not_incomplete() {
-        // DECRPM reply CSI ? 2026 ; 2 $ y — final byte ends the sequence.
+        // A made-up CSI ? 1 ; 2 $ x: the final byte ends the sequence.
         // Returning Ok(None) wedges the reader and swallows later input (#1104).
-        let r = parse_event(b"\x1B[?2026;2$y", false);
+        let r = parse_event(b"\x1B[?1;2$x", false);
         assert!(
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
@@ -1813,6 +1838,51 @@ mod tests {
                 Some(InternalEvent::Event(Event::Mouse(expected))),
                 "{}",
                 input.escape_ascii()
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_csi_dec_mode_report() {
+        use DecModeStatus::*;
+
+        let report = |mode, status| Ok(Some(InternalEvent::DecModeReport(mode, status)));
+        for (input, expected) in [
+            (&b"\x1B[?2026;0$y"[..], report(2026, NotRecognized)),
+            (b"\x1B[?2026;1$y", report(2026, Set)),
+            (b"\x1B[?2026;2$y", report(2026, Reset)),
+            (b"\x1B[?2026;3$y", report(2026, PermanentlySet)),
+            (b"\x1B[?2026;4$y", report(2026, PermanentlyReset)),
+            (b"\x1B[?0;1$y", report(0, Set)),
+            (b"\x1B[?65535;2$y", report(65535, Reset)),
+            // Unknown status, missing or extra fields, oversized mode, missing `$`.
+            (b"\x1B[?2026;5$y", Err(())),
+            (b"\x1B[?2026$y", Err(())),
+            (b"\x1B[?2026;$y", Err(())),
+            (b"\x1B[?;1$y", Err(())),
+            (b"\x1B[?$y", Err(())),
+            (b"\x1B[?2026;1;1$y", Err(())),
+            (b"\x1B[?65536;1$y", Err(())),
+            (b"\x1B[?2026;1y", Err(())),
+        ] {
+            assert_eq!(
+                parse_event(input, false).map_err(drop),
+                expected,
+                "{}",
+                input.escape_ascii()
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_csi_dec_mode_report_split_reads() {
+        let report = b"\x1B[?2026;2$y";
+        for end in 1..report.len() {
+            assert_eq!(
+                parse_event(&report[..end], true).unwrap(),
+                None,
+                "{}",
+                report[..end].escape_ascii()
             );
         }
     }

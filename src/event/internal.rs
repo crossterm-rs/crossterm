@@ -122,4 +122,7 @@ pub(crate) enum InternalEvent {
     /// DCS `ESC P > | <name> ESC \` response to an XTVERSION query (`ESC [ > q`).
     #[cfg(unix)]
     XtVersionResponse(String),
+    /// A DECRPM report (`ESC [ ? mode ; status $ y`) answering a DECRQM query.
+    #[cfg(unix)]
+    DecModeReport(u16, crate::terminal::DecModeStatus),
 }

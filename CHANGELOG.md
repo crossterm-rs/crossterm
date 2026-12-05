@@ -40,6 +40,8 @@
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
 - Add `terminal::DecModeCommand`, the DEC private mode a command turns on (`Show`,
   `EnterAlternateScreen`, `EnableBracketedPaste`, ...).
+- Add `QueryDecMode` (DECRQM) to ask whether the terminal supports a DEC private mode and
+  whether it is on. Build it from the command that sets the mode, or by number.
 
 ## Changed ⚙️
 
