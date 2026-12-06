@@ -614,6 +614,67 @@ impl Command for EndSynchronizedUpdate {
     }
 }
 
+/// A command that makes the terminal treat each grapheme cluster as one character (mode 2027).
+///
+/// Without it, many terminals give every code point its own width, so a ZWJ emoji sequence, a
+/// flag or a character with VS16 takes more columns than it draws in, and the cursor ends up
+/// somewhere other than where a width computed per grapheme says. With it on, the terminal
+/// segments text into grapheme clusters and advances the cursor by each cluster's width.
+/// Terminals without the mode ignore it. Supported by e.g. contour, foot, WezTerm and Ghostty
+/// ([specification](https://github.com/contour-terminal/terminal-unicode-core)).
+///
+/// Pair it with [`DisableGraphemeClustering`].
+///
+/// ```no_run
+/// use std::io::stdout;
+/// use crossterm::execute;
+/// use crossterm::terminal::{DisableGraphemeClustering, EnableGraphemeClustering};
+///
+/// execute!(stdout(), EnableGraphemeClustering)?;
+/// // "👩‍🚀" now advances the cursor by two columns, not four.
+/// execute!(stdout(), DisableGraphemeClustering)?;
+/// # std::io::Result::Ok(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnableGraphemeClustering;
+
+impl Command for EnableGraphemeClustering {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?2027h"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        true
+    }
+}
+
+/// A command that returns the terminal to measuring text per code point, undoing
+/// [`EnableGraphemeClustering`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisableGraphemeClustering;
+
+impl Command for DisableGraphemeClustering {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?2027l"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        true
+    }
+}
+
 impl_display!(for ScrollUp);
 impl_display!(for ScrollDown);
 impl_display!(for SetSize);

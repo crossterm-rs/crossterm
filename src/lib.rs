@@ -79,6 +79,8 @@
 //!     [`LeaveAlternateScreen`](terminal/struct.LeaveAlternateScreen.html),
 //!     [`EnableAlternateScrollMode`](terminal/struct.EnableAlternateScrollMode.html),
 //!     [`DisableAlternateScrollMode`](terminal/struct.DisableAlternateScrollMode.html)
+//!   - Text measurement - [`EnableGraphemeClustering`](terminal/struct.EnableGraphemeClustering.html),
+//!     [`DisableGraphemeClustering`](terminal/struct.DisableGraphemeClustering.html)
 //! - Module [`clipboard`] (requires [`feature = "osc52"`](#optional-features))
 //!   - Clipboard - [`CopyToClipboard`](clipboard/struct.CopyToClipboard.html)
 //!

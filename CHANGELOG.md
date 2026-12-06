@@ -26,6 +26,8 @@
 
 ## Added ⭐
 
+- Add `EnableGraphemeClustering`/`DisableGraphemeClustering` (mode 2027): the terminal measures
+  text per grapheme cluster, so emoji sequences take the width they draw in.
 - Add `EnableInBandResize`/`DisableInBandResize` (mode 2048): the terminal reports resizes in
   the input stream, read as `Event::Resize` in order with other input.
 - Add `MouseEvent::pixel_offset`, the pointer's position inside its cell in pixels, and
