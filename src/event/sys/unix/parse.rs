@@ -876,21 +876,12 @@ fn parse_dcs(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
     // DCS is `ESC P ... ESC \` (ST).
     assert!(buffer.starts_with(b"\x1BP"));
 
-    let mut i = 2;
-    let end = loop {
-        if i >= buffer.len() {
-            return Ok(None);
-        }
-        if buffer[i] == b'\x1B' {
-            if i + 1 >= buffer.len() {
-                return Ok(None);
-            }
-            if buffer[i + 1] == b'\\' {
-                break i;
-            }
-        }
-        i += 1;
-    };
+    // The parser calls this after every byte and stops at the first complete sequence, so ST can
+    // only be at the end. Checking just the end keeps a long reply linear instead of quadratic.
+    if !buffer.ends_with(b"\x1B\\") {
+        return Ok(None);
+    }
+    let end = buffer.len() - 2;
 
     // XTVERSION response: `ESC P > | <version string> ESC \`
     let payload = &buffer[2..end];
@@ -1694,6 +1685,19 @@ mod tests {
     fn test_parse_dcs_incomplete() {
         assert_eq!(parse_event(b"\x1BP>|tmux 3.3", true).unwrap(), None);
         assert_eq!(parse_event(b"\x1BP>|tmux 3.3\x1B", true).unwrap(), None);
+    }
+
+    #[test]
+    fn test_parse_dcs_long_reply_is_linear() {
+        // Fed a byte at a time, like the real parser.
+        let reply = [&b"\x1BP>|"[..], &[b'A'; 256 * 1024], b"\x1B\\"].concat();
+        for end in 1..reply.len() {
+            assert_eq!(parse_event(&reply[..end], true).unwrap(), None);
+        }
+        assert!(matches!(
+            parse_event(&reply, false).unwrap(),
+            Some(InternalEvent::XtVersionResponse(version)) if version.len() == 256 * 1024
+        ));
     }
 
     #[test]
