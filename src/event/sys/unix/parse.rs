@@ -1658,7 +1658,9 @@ mod tests {
     fn test_parse_csi_primary_device_attributes_multi() {
         assert_eq!(
             parse_csi_primary_device_attributes(b"\x1B[?64;1;2;6;9;15;22c").unwrap(),
-            Some(InternalEvent::PrimaryDeviceAttributes(vec![64, 1, 2, 6, 9, 15, 22])),
+            Some(InternalEvent::PrimaryDeviceAttributes(vec![
+                64, 1, 2, 6, 9, 15, 22
+            ])),
         );
     }
 
