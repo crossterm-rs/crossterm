@@ -140,7 +140,7 @@
 # Version 0.26.0
 ## Added ⭐
 
-- Add `SetCursorStyle` to set the cursor apearance and visibility. (#742)
+- Add `SetCursorStyle` to set the cursor appearance and visibility. (#742)
 - Add a function to check if kitty keyboard enhancement protocol is available. (#732)
 - Add filedescriptors poll in order to move away from mio in the future (can be used via `use-dev-tty`). (#735)
 
@@ -167,7 +167,7 @@ We removed the `Copy` from `Event` because the new `Paste` event, which contains
   - Right/left SHIFT, Control, Alt, Super, Hyper, Meta
   - IsoLevel3Shift, IsoLevel5Shift
   - Capslock, scroll lock, numlock
-  - Printscreen, pauze, menue, keyboard begin.
+  - Printscreen, pause, menu, keyboard begin.
 - Create `SetStyle` command to allow setting various styling in one command.
 - Terminal Focus events (see `Event::FocusGained` and `Event::FocusLost`)
 
@@ -776,7 +776,7 @@ These points are related to the features like `Alternatescreen` and managing the
 
     For unix systems we store the handle gotten from `stdout()` for windows systems that are not supporting ANSI escape codes we store WinApi `HANDLE` struct witch will provide access to the current screen.
 
-So to recap this `Context` struct is a wrapper for a type that manges terminal state changes.
+So to recap this `Context` struct is a wrapper for a type that manages terminal state changes.
 When this `Context` goes out of scope all changes made will be undone.
 Also is this `Context` is a wrapper for access to the current console screen.
 

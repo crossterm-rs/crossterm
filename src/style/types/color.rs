@@ -479,7 +479,7 @@ mod serde_tests {
     }
 
     #[test]
-    fn test_deserial_unvalid_ansi_value() {
+    fn test_deserial_invalid_ansi_value() {
         assert!(serde_json::from_str::<Color>("\"ansi_(256)\"").is_err());
         assert!(serde_json::from_str::<Color>("\"ansi_(-1)\"").is_err());
     }
@@ -493,7 +493,7 @@ mod serde_tests {
     }
 
     #[test]
-    fn test_deserial_unvalid_rgb() {
+    fn test_deserial_invalid_rgb() {
         assert!(serde_json::from_str::<Color>("\"rgb_(255,255,255,255)\"").is_err());
         assert!(serde_json::from_str::<Color>("\"rgb_(256,255,255)\"").is_err());
     }
@@ -511,7 +511,7 @@ mod serde_tests {
     }
 
     #[test]
-    fn test_deserial_unvalid_rgb_hex() {
+    fn test_deserial_invalid_rgb_hex() {
         assert!(serde_json::from_str::<Color>("\"#FFFFFFFF\"").is_err());
         assert!(serde_json::from_str::<Color>("\"#FFGFFF\"").is_err());
         // Ferris is 4 bytes so this will be considered the correct length.
