@@ -91,7 +91,7 @@ dependency-policy:
 
 # Check GitHub Actions syntax and security.
 workflow-integrity:
-    actionlint
+    jactionlint
     zizmor --offline --strict-collection .
 
 # Preview Clippy lints expected in the next stable Rust release.
