@@ -342,10 +342,10 @@ jobs:
           command: check
           command-arguments: advisories licenses sources
 
-  # Actionlint validates GitHub Actions structure and expressions; Zizmor detects workflow security
-  # problems such as excessive permissions, unpinned actions, and dangerous triggers. This required
-  # job uses only the checked-out definitions so fork pull requests receive the same blocking
-  # result without GitHub API access. SARIF can follow when Code Scanning can be configured.
+  # jactionlint, a maintained actionlint fork, validates GitHub Actions structure and expressions;
+  # Zizmor detects workflow security problems such as excessive permissions, unpinned actions, and
+  # dangerous triggers. This required job uses only the checked-out definitions so fork pull
+  # requests receive the same blocking result without GitHub API access. SARIF can follow when Code Scanning can be configured.
   # https://docs.zizmor.sh/usage/#operating-modes
   workflow-integrity:
     name: workflow integrity
@@ -358,7 +358,9 @@ jobs:
           persist-credentials: false
 
       - name: Check workflow syntax
-        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+        uses: jdx/jactionlint@78d575f30adb2ba976bff105df28d1c152f2b14e # v2.7.1
+        with:
+          online: false
 
       - name: Audit workflow security
         uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0
