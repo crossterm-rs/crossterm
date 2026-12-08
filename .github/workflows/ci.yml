@@ -45,6 +45,23 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+  typos:
+    name: typos
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check spelling
+        uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+        with:
+          # typos only auto-discovers config in the repo root.
+          # https://github.com/crate-ci/typos/issues/1445
+          config: .config/typos.toml
+
   clippy:
     name: clippy
     runs-on: ubuntu-24.04
