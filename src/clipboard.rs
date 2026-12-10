@@ -207,6 +207,8 @@ impl<T: AsRef<[u8]>> CopyToClipboard<T> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     #[test]
@@ -224,82 +226,49 @@ mod tests {
             ClipboardSelection(vec![ClipboardType::Clipboard, ClipboardType::Primary])
         );
     }
-    #[test]
-    fn test_clipboard_selection_to_osc52_pc() {
-        assert_eq!(ClipboardSelection(vec![]).to_osc52_pc(), "");
-        assert_eq!(
-            ClipboardSelection(vec![ClipboardType::Clipboard]).to_osc52_pc(),
-            "c"
-        );
-        assert_eq!(
-            ClipboardSelection(vec![ClipboardType::Primary]).to_osc52_pc(),
-            "p"
-        );
-        assert_eq!(
-            ClipboardSelection(vec![ClipboardType::Primary, ClipboardType::Clipboard])
-                .to_osc52_pc(),
-            "pc"
-        );
-        assert_eq!(
-            ClipboardSelection(vec![ClipboardType::Clipboard, ClipboardType::Primary])
-                .to_osc52_pc(),
-            "cp"
-        );
-        assert_eq!(
-            ClipboardSelection(vec![ClipboardType::Other('s')]).to_osc52_pc(),
-            "s"
-        );
+
+    #[rstest]
+    #[case(vec![], "")]
+    #[case(vec![ClipboardType::Clipboard], "c")]
+    #[case(vec![ClipboardType::Primary], "p")]
+    #[case(vec![ClipboardType::Primary, ClipboardType::Clipboard], "pc")]
+    #[case(vec![ClipboardType::Clipboard, ClipboardType::Primary], "cp")]
+    #[case(vec![ClipboardType::Other('s')], "s")]
+    fn test_clipboard_selection_to_osc52_pc(
+        #[case] selection: Vec<ClipboardType>,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(ClipboardSelection(selection).to_osc52_pc(), expected);
     }
 
-    #[test]
-    fn test_clipboard_copy_string_osc52() {
+    #[rstest]
+    #[case(vec![ClipboardType::Clipboard], "\x1b]52;c;Zm9v\x1b\\")]
+    #[case(vec![ClipboardType::Primary], "\x1b]52;p;Zm9v\x1b\\")]
+    #[case(vec![ClipboardType::Primary, ClipboardType::Clipboard], "\x1b]52;pc;Zm9v\x1b\\")]
+    #[case(vec![], "\x1b]52;;Zm9v\x1b\\")]
+    fn test_clipboard_copy_string_osc52(
+        #[case] destination: Vec<ClipboardType>,
+        #[case] expected: &str,
+    ) {
         let mut buffer = String::new();
-        super::CopyToClipboard {
+        let command = CopyToClipboard {
             content: "foo",
-            destination: ClipboardSelection(vec![ClipboardType::Clipboard]),
-        }
-        .write_ansi(&mut buffer)
-        .unwrap();
-        assert_eq!(buffer, "\x1b]52;c;Zm9v\x1b\\");
-
-        buffer.clear();
-        super::CopyToClipboard {
-            content: "foo",
-            destination: ClipboardSelection(vec![ClipboardType::Primary]),
-        }
-        .write_ansi(&mut buffer)
-        .unwrap();
-        assert_eq!(buffer, "\x1b]52;p;Zm9v\x1b\\");
-
-        buffer.clear();
-        super::CopyToClipboard {
-            content: "foo",
-            destination: ClipboardSelection(vec![ClipboardType::Primary, ClipboardType::Clipboard]),
-        }
-        .write_ansi(&mut buffer)
-        .unwrap();
-        assert_eq!(buffer, "\x1b]52;pc;Zm9v\x1b\\");
-
-        buffer.clear();
-        super::CopyToClipboard {
-            content: "foo",
-            destination: ClipboardSelection(vec![]),
-        }
-        .write_ansi(&mut buffer)
-        .unwrap();
-        assert_eq!(buffer, "\x1b]52;;Zm9v\x1b\\");
+            destination: ClipboardSelection(destination),
+        };
+        command.write_ansi(&mut buffer).unwrap();
+        assert_eq!(buffer, expected);
     }
 
     #[test]
     fn test_clipboard_copy_string_osc52_constructor() {
         let mut buffer = String::new();
-        super::CopyToClipboard::to_clipboard_from("foo")
+        CopyToClipboard::to_clipboard_from("foo")
             .write_ansi(&mut buffer)
             .unwrap();
         assert_eq!(buffer, "\x1b]52;c;Zm9v\x1b\\");
 
         let mut buffer = String::new();
-        super::CopyToClipboard::to_primary_from("foo")
+        CopyToClipboard::to_primary_from("foo")
             .write_ansi(&mut buffer)
             .unwrap();
         assert_eq!(buffer, "\x1b]52;p;Zm9v\x1b\\");

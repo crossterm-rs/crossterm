@@ -337,40 +337,44 @@ impl<'de> serde::de::Deserialize<'de> for Color {
 
 #[cfg(test)]
 mod tests {
-    use super::Color;
+    use rstest::rstest;
 
-    #[test]
-    fn test_known_color_conversion() {
-        assert_eq!("reset".parse(), Ok(Color::Reset));
-        assert_eq!("grey".parse(), Ok(Color::Grey));
-        assert_eq!("dark_grey".parse(), Ok(Color::DarkGrey));
-        assert_eq!("red".parse(), Ok(Color::Red));
-        assert_eq!("dark_red".parse(), Ok(Color::DarkRed));
-        assert_eq!("green".parse(), Ok(Color::Green));
-        assert_eq!("dark_green".parse(), Ok(Color::DarkGreen));
-        assert_eq!("yellow".parse(), Ok(Color::Yellow));
-        assert_eq!("dark_yellow".parse(), Ok(Color::DarkYellow));
-        assert_eq!("blue".parse(), Ok(Color::Blue));
-        assert_eq!("dark_blue".parse(), Ok(Color::DarkBlue));
-        assert_eq!("magenta".parse(), Ok(Color::Magenta));
-        assert_eq!("dark_magenta".parse(), Ok(Color::DarkMagenta));
-        assert_eq!("cyan".parse(), Ok(Color::Cyan));
-        assert_eq!("dark_cyan".parse(), Ok(Color::DarkCyan));
-        assert_eq!("white".parse(), Ok(Color::White));
-        assert_eq!("black".parse(), Ok(Color::Black));
+    use super::*;
+    use Color::*;
+
+    #[rstest]
+    #[case("reset", Reset)]
+    #[case("grey", Grey)]
+    #[case("dark_grey", DarkGrey)]
+    #[case("red", Red)]
+    #[case("dark_red", DarkRed)]
+    #[case("green", Green)]
+    #[case("dark_green", DarkGreen)]
+    #[case("yellow", Yellow)]
+    #[case("dark_yellow", DarkYellow)]
+    #[case("blue", Blue)]
+    #[case("dark_blue", DarkBlue)]
+    #[case("magenta", Magenta)]
+    #[case("dark_magenta", DarkMagenta)]
+    #[case("cyan", Cyan)]
+    #[case("dark_cyan", DarkCyan)]
+    #[case("white", White)]
+    #[case("black", Black)]
+    fn test_known_color_conversion(#[case] name: &str, #[case] expected: Color) {
+        assert_eq!(name.parse(), Ok(expected));
     }
 
     #[test]
     fn test_unknown_color_conversion_yields_white() {
-        assert_eq!("foo".parse(), Ok(Color::White));
+        assert_eq!("foo".parse(), Ok(White));
     }
 
     #[test]
     fn test_know_rgb_color_conversion() {
-        assert_eq!(Color::from((0, 0, 0)), Color::Rgb { r: 0, g: 0, b: 0 });
+        assert_eq!(Color::from((0, 0, 0)), Rgb { r: 0, g: 0, b: 0 });
         assert_eq!(
             Color::from((255, 255, 255)),
-            Color::Rgb {
+            Rgb {
                 r: 255,
                 g: 255,
                 b: 255
@@ -382,87 +386,34 @@ mod tests {
 #[cfg(test)]
 #[cfg(feature = "serde")]
 mod serde_tests {
-    use super::Color;
-    use serde_json;
+    use rstest::rstest;
 
-    #[test]
-    fn test_deserial_known_color_conversion() {
-        assert_eq!(
-            serde_json::from_str::<Color>("\"Reset\"").unwrap(),
-            Color::Reset
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"reset\"").unwrap(),
-            Color::Reset
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"Red\"").unwrap(),
-            Color::Red
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"red\"").unwrap(),
-            Color::Red
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"dark_red\"").unwrap(),
-            Color::DarkRed
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"grey\"").unwrap(),
-            Color::Grey
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"dark_grey\"").unwrap(),
-            Color::DarkGrey
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"green\"").unwrap(),
-            Color::Green
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"dark_green\"").unwrap(),
-            Color::DarkGreen
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"yellow\"").unwrap(),
-            Color::Yellow
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"dark_yellow\"").unwrap(),
-            Color::DarkYellow
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"blue\"").unwrap(),
-            Color::Blue
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"dark_blue\"").unwrap(),
-            Color::DarkBlue
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"magenta\"").unwrap(),
-            Color::Magenta
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"dark_magenta\"").unwrap(),
-            Color::DarkMagenta
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"cyan\"").unwrap(),
-            Color::Cyan
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"dark_cyan\"").unwrap(),
-            Color::DarkCyan
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"white\"").unwrap(),
-            Color::White
-        );
-        assert_eq!(
-            serde_json::from_str::<Color>("\"black\"").unwrap(),
-            Color::Black
-        );
+    use super::*;
+    use Color::*;
+
+    #[rstest]
+    #[case("Reset", Reset)]
+    #[case("reset", Reset)]
+    #[case("Red", Red)]
+    #[case("red", Red)]
+    #[case("dark_red", DarkRed)]
+    #[case("grey", Grey)]
+    #[case("dark_grey", DarkGrey)]
+    #[case("green", Green)]
+    #[case("dark_green", DarkGreen)]
+    #[case("yellow", Yellow)]
+    #[case("dark_yellow", DarkYellow)]
+    #[case("blue", Blue)]
+    #[case("dark_blue", DarkBlue)]
+    #[case("magenta", Magenta)]
+    #[case("dark_magenta", DarkMagenta)]
+    #[case("cyan", Cyan)]
+    #[case("dark_cyan", DarkCyan)]
+    #[case("white", White)]
+    #[case("black", Black)]
+    fn test_deserial_known_color_conversion(#[case] name: &str, #[case] expected: Color) {
+        let json = format!("\"{name}\"");
+        assert_eq!(serde_json::from_str::<Color>(&json).unwrap(), expected);
     }
 
     #[test]
@@ -474,7 +425,7 @@ mod serde_tests {
     fn test_deserial_ansi_value() {
         assert_eq!(
             serde_json::from_str::<Color>("\"ansi_(255)\"").unwrap(),
-            Color::AnsiValue(255)
+            AnsiValue(255)
         );
     }
 
