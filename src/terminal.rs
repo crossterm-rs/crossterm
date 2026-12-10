@@ -619,6 +619,143 @@ impl_display!(for ScrollDown);
 impl_display!(for SetSize);
 impl_display!(for Clear);
 
+/// Query for the terminal's name and version via XTVERSION (`ESC [ > q`).
+///
+/// The terminal responds with a DCS string: `ESC P > | <name> ESC \`.
+/// Returns the raw version string, e.g. `"tmux 3.3"` or `"kitty 0.36.4"`,
+/// or `None` if the terminal does not respond.
+///
+/// Use with [`QueryBatch`](crate::query::QueryBatch):
+///
+/// ```no_run
+/// # #[cfg(unix)] {
+/// use crossterm::terminal::QueryXtVersion;
+/// use crossterm::query::QueryBatch;
+///
+/// let mut batch = QueryBatch::new();
+/// let ver = batch.add(QueryXtVersion);
+/// let results = batch.execute()?;
+/// println!("terminal: {:?}", results.get(&ver)?);
+/// # }
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[cfg(all(unix, feature = "events"))]
+#[derive(Clone)]
+pub struct QueryXtVersion;
+
+#[cfg(all(unix, feature = "events"))]
+#[allow(private_interfaces)]
+impl crate::query::TerminalQuery for QueryXtVersion {
+    type Response = Option<String>;
+
+    fn query_bytes(&self) -> Vec<u8> {
+        b"\x1B[>q".to_vec()
+    }
+
+    fn matches(&self, event: &crate::event::internal::InternalEvent) -> bool {
+        matches!(
+            event,
+            crate::event::internal::InternalEvent::XtVersionResponse(_)
+        )
+    }
+
+    fn extract(
+        &self,
+        event: Option<crate::event::internal::InternalEvent>,
+    ) -> std::io::Result<Option<String>> {
+        match event {
+            Some(crate::event::internal::InternalEvent::XtVersionResponse(s)) => Ok(Some(s)),
+            None => Ok(None),
+            _ => unreachable!(),
+        }
+    }
+}
+
+/// Query a terminfo capability from the terminal itself via XTGETTCAP
+/// (`ESC P + q <hex name> ESC \\`).
+///
+/// Asking the terminal is more reliable than the local terminfo database, which
+/// may be missing or out of date (especially over SSH). The response is:
+///
+/// - `Some(value)` when the terminal knows the capability. Boolean capabilities
+///   such as `RGB` or `Tc` have an empty value.
+/// - `None` when the terminal doesn't know the capability or doesn't implement
+///   XTGETTCAP. Multiplexers such as tmux and screen don't forward the query, so
+///   behind one the answer is usually `None` regardless of the outer terminal.
+///
+/// ```no_run
+/// # #[cfg(unix)] {
+/// use crossterm::query::QueryBatch;
+/// use crossterm::terminal::QueryTermcap;
+///
+/// let mut batch = QueryBatch::new();
+/// let rgb = batch.add(QueryTermcap::new("RGB"));
+/// let underline_color = batch.add(QueryTermcap::new("Setulc"));
+/// let results = batch.execute()?;
+/// println!("truecolor: {}", results.get(&rgb)?.is_some());
+/// println!("underline color: {:?}", results.get(&underline_color)?);
+/// # }
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[cfg(all(unix, feature = "events"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryTermcap {
+    name: std::borrow::Cow<'static, str>,
+}
+
+#[cfg(all(unix, feature = "events"))]
+impl QueryTermcap {
+    /// Creates a query for the terminfo capability `name`, e.g. `"RGB"`, `"Smulx"` or `"colors"`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `name` is empty or contains `;`, which XTGETTCAP uses to separate
+    /// capability names. Query several capabilities with several `QueryTermcap`s.
+    pub fn new(name: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        let name = name.into();
+        assert!(
+            !name.is_empty() && !name.contains(';'),
+            "invalid terminfo capability name {name:?}"
+        );
+        Self { name }
+    }
+}
+
+#[cfg(all(unix, feature = "events"))]
+#[allow(private_interfaces)]
+impl crate::query::TerminalQuery for QueryTermcap {
+    type Response = Option<String>;
+
+    fn query_bytes(&self) -> Vec<u8> {
+        use std::fmt::Write;
+
+        let mut query = String::from("\x1BP+q");
+        for byte in self.name.bytes() {
+            let _ = write!(query, "{byte:02X}");
+        }
+        query.push_str("\x1B\\");
+        query.into_bytes()
+    }
+
+    fn matches(&self, event: &crate::event::internal::InternalEvent) -> bool {
+        matches!(
+            event,
+            crate::event::internal::InternalEvent::TermcapResponse { name, .. } if *name == self.name
+        )
+    }
+
+    fn extract(
+        &self,
+        event: Option<crate::event::internal::InternalEvent>,
+    ) -> std::io::Result<Self::Response> {
+        match event {
+            Some(crate::event::internal::InternalEvent::TermcapResponse { value, .. }) => Ok(value),
+            None => Ok(None),
+            _ => unreachable!(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{io::stdout, thread, time};
