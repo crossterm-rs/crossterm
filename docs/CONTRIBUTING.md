@@ -94,7 +94,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps
 cargo test --locked --doc --all-features
-cargo test --locked --all-targets --all-features -- --test-threads 1
+RUST_TEST_THREADS=1 cargo test --locked --all-targets --all-features
 cargo package --locked
 cargo deny --locked check advisories licenses sources
 actionlint

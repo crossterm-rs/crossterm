@@ -38,4 +38,6 @@ jobs:
       # This workflow does not run for pull requests, so compatibility failures stay visible
       # without becoming required merge checks.
       - name: Run compatibility tests
-        run: cargo test --locked --all-targets --all-features -- --test-threads 1
+        run: cargo test --locked --all-targets --all-features
+        env:
+          RUST_TEST_THREADS: 1
