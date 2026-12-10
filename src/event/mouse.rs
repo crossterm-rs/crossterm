@@ -24,12 +24,20 @@ use super::KeyModifiers;
 pub struct MouseEvent {
     /// The kind of mouse event that was caused.
     pub kind: MouseEventKind,
-    /// The column that the event occurred on.
+    /// The column that the event occurred on, in cells even when the terminal reports pixels.
     pub column: u16,
-    /// The row that the event occurred on.
+    /// The row that the event occurred on, in cells even when the terminal reports pixels.
     pub row: u16,
     /// The key modifiers active when the event occurred.
     pub modifiers: KeyModifiers,
+    /// The pointer's position inside its cell, in pixels from the cell's top-left corner
+    /// `(x, y)`.
+    ///
+    /// `Some` only when the terminal reports pixels, after
+    /// [`EnablePixelMouse`](super::EnablePixelMouse). Use it for precision a cell can't give,
+    /// such as smooth dragging or hit-testing half-cell graphics.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub pixel_offset: Option<(u16, u16)>,
 }
 
 impl MouseEvent {
@@ -54,7 +62,26 @@ impl MouseEvent {
             column,
             row,
             modifiers,
+            pixel_offset: None,
         }
+    }
+
+    /// Returns the event with [`pixel_offset`](Self::pixel_offset) set to `(x, y)`, for
+    /// building events in tests.
+    ///
+    /// ```
+    /// use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+    ///
+    /// let event = MouseEvent::new(MouseEventKind::Moved, 3, 7, KeyModifiers::NONE)
+    ///     .with_pixel_offset(4, 15);
+    /// // With 10x20 pixel cells, the pointer is 40% across and 75% down its cell.
+    /// let (x, y) = event.pixel_offset.unwrap();
+    /// assert_eq!((x as f32 / 10.0, y as f32 / 20.0), (0.4, 0.75));
+    /// ```
+    #[must_use]
+    pub const fn with_pixel_offset(mut self, x: u16, y: u16) -> MouseEvent {
+        self.pixel_offset = Some((x, y));
+        self
     }
 }
 
@@ -165,5 +192,23 @@ mod tests {
 
         let event = MouseEventKind::Moved;
         assert_eq!(event.button(), None);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn pixel_offset_serde() {
+        let event = MouseEvent::new(MouseEventKind::Moved, 1, 2, KeyModifiers::NONE);
+        for event in [event, event.with_pixel_offset(3, 4)] {
+            let json = serde_json::to_value(event).unwrap();
+            assert_eq!(serde_json::from_value::<MouseEvent>(json).unwrap(), event);
+        }
+
+        // Events serialized before the field existed still load.
+        let mut json = serde_json::to_value(event).unwrap();
+        json.as_object_mut()
+            .unwrap()
+            .remove("pixel_offset")
+            .unwrap();
+        assert_eq!(serde_json::from_value::<MouseEvent>(json).unwrap(), event);
     }
 }

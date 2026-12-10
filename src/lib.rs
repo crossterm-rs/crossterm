@@ -54,7 +54,11 @@
 //!     [`PushKeyboardEnhancementFlags`](event/struct.PushKeyboardEnhancementFlags.html),
 //!     [`PopKeyboardEnhancementFlags`](event/struct.PopKeyboardEnhancementFlags.html)
 //!   - Mouse events - [`EnableMouseCapture`](event/struct.EnableMouseCapture.html),
-//!     [`DisableMouseCapture`](event/struct.DisableMouseCapture.html)
+//!     [`DisableMouseCapture`](event/struct.DisableMouseCapture.html),
+//!     [`EnablePixelMouse`](event/struct.EnablePixelMouse.html),
+//!     [`DisablePixelMouse`](event/struct.DisablePixelMouse.html)
+//!   - Resize events - [`EnableInBandResize`](event/struct.EnableInBandResize.html),
+//!     [`DisableInBandResize`](event/struct.DisableInBandResize.html)
 //! - Module [`style`]
 //!   - Colors - [`SetForegroundColor`](style/struct.SetForegroundColor.html),
 //!     [`SetBackgroundColor`](style/struct.SetBackgroundColor.html),
@@ -75,6 +79,8 @@
 //!     [`LeaveAlternateScreen`](terminal/struct.LeaveAlternateScreen.html),
 //!     [`EnableAlternateScrollMode`](terminal/struct.EnableAlternateScrollMode.html),
 //!     [`DisableAlternateScrollMode`](terminal/struct.DisableAlternateScrollMode.html)
+//!   - Text measurement - [`EnableGraphemeClustering`](terminal/struct.EnableGraphemeClustering.html),
+//!     [`DisableGraphemeClustering`](terminal/struct.DisableGraphemeClustering.html)
 //! - Module [`clipboard`] (requires [`feature = "osc52"`](#optional-features))
 //!   - Clipboard - [`CopyToClipboard`](clipboard/struct.CopyToClipboard.html)
 //!
@@ -301,6 +307,9 @@ pub mod cursor;
 /// A module to read events.
 #[cfg(feature = "events")]
 pub mod event;
+/// A module to send batched terminal capability queries.
+#[cfg(all(unix, feature = "events"))]
+pub mod query;
 /// A module to apply attributes and colors on your text.
 pub mod style;
 /// A module to work with the terminal.

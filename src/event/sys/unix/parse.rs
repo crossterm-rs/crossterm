@@ -6,6 +6,7 @@ use crate::event::{
 };
 
 use crate::event::internal::InternalEvent;
+use crate::terminal::DecModeStatus;
 
 // Event parsing
 //
@@ -74,6 +75,7 @@ pub(crate) fn parse_event(
                         }
                     }
                     b'[' => parse_csi(buffer),
+                    b'P' => parse_dcs(buffer),
                     b'\x1B' => Ok(Some(InternalEvent::Event(Event::Key(KeyCode::Esc.into())))),
                     _ => parse_event(&buffer[1..], input_available).map(|event_option| {
                         event_option.map(|event| {
@@ -180,6 +182,7 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         b'?' => match buffer[buffer.len() - 1] {
             b'u' => return parse_csi_keyboard_enhancement_flags(buffer),
             b'c' => return parse_csi_primary_device_attributes(buffer),
+            b'y' => return parse_csi_dec_mode_report(buffer),
             // A final byte we have no parser for still ends the sequence.
             // Returning Ok(None) here wedges the reader and swallows later input (#1104).
             0x40..=0x7E => return Err(could_not_parse_event_error()),
@@ -205,6 +208,9 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
                         b'~' => return parse_csi_special_key_code(buffer),
                         b'u' => return parse_csi_u_encoded_key_code(buffer),
                         b'R' => return parse_csi_cursor_position(buffer),
+                        b't' if buffer.starts_with(b"\x1B[48;") => {
+                            return parse_csi_in_band_resize(buffer);
+                        }
                         _ => return parse_csi_modifier_key_code(buffer),
                     }
                 }
@@ -224,6 +230,20 @@ where
         .ok_or_else(could_not_parse_event_error)?
         .parse::<T>()
         .map_err(|_| could_not_parse_event_error())
+}
+
+fn parse_csi_in_band_resize(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    // ESC [ 48 ; rows ; columns ; height_px ; width_px t
+    //
+    // The pixel sizes are ignored: `Event::Resize` has no room for them, and `window_size`
+    // reports the same numbers.
+    let s = std::str::from_utf8(&buffer[5..buffer.len() - 1])
+        .map_err(|_| could_not_parse_event_error())?;
+    let mut split = s.split(';');
+    let rows = next_parsed::<u16>(&mut split)?;
+    let columns = next_parsed::<u16>(&mut split)?;
+
+    Ok(Some(InternalEvent::Event(Event::Resize(columns, rows))))
 }
 
 fn modifier_and_kind_parsed(iter: &mut dyn Iterator<Item = &str>) -> io::Result<(u8, u8)> {
@@ -292,15 +312,43 @@ fn parse_csi_keyboard_enhancement_flags(buffer: &[u8]) -> io::Result<Option<Inte
 }
 
 fn parse_csi_primary_device_attributes(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
-    // ESC [ 64 ; attr1 ; attr2 ; ... ; attrn ; c
+    // ESC [ ? attr1 ; attr2 ; ... ; attrn c
     assert!(buffer.starts_with(b"\x1B[?"));
     assert!(buffer.ends_with(b"c"));
 
-    // This is a stub for parsing the primary device attributes. This response is not
-    // exposed in the crossterm API so we don't need to parse the individual attributes yet.
-    // See <https://vt100.net/docs/vt510-rm/DA1.html>
+    let s = std::str::from_utf8(&buffer[3..buffer.len() - 1])
+        .map_err(|_| could_not_parse_event_error())?;
 
-    Ok(Some(InternalEvent::PrimaryDeviceAttributes))
+    let params: Vec<u16> = s
+        .split(';')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse::<u16>().map_err(|_| could_not_parse_event_error()))
+        .collect::<io::Result<Vec<u16>>>()?;
+
+    Ok(Some(InternalEvent::PrimaryDeviceAttributes(params)))
+}
+
+fn parse_csi_dec_mode_report(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    // ESC [ ? mode ; status $ y
+    let params = buffer[3..buffer.len() - 1]
+        .strip_suffix(b"$")
+        .ok_or_else(could_not_parse_event_error)?;
+    let s = std::str::from_utf8(params).map_err(|_| could_not_parse_event_error())?;
+    let mut split = s.split(';');
+    let mode = next_parsed::<u16>(&mut split)?;
+    let status = match next_parsed::<u8>(&mut split)? {
+        0 => DecModeStatus::NotRecognized,
+        1 => DecModeStatus::Set,
+        2 => DecModeStatus::Reset,
+        3 => DecModeStatus::PermanentlySet,
+        4 => DecModeStatus::PermanentlyReset,
+        _ => return Err(could_not_parse_event_error()),
+    };
+    if split.next().is_some() {
+        return Err(could_not_parse_event_error());
+    }
+
+    Ok(Some(InternalEvent::DecModeReport(mode, status)))
 }
 
 fn parse_modifiers(mask: u8) -> KeyModifiers {
@@ -682,12 +730,9 @@ pub(crate) fn parse_csi_rxvt_mouse(buffer: &[u8]) -> io::Result<Option<InternalE
     let cx = next_parsed::<u16>(&mut split)?.saturating_sub(1);
     let cy = next_parsed::<u16>(&mut split)?.saturating_sub(1);
 
-    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-        kind,
-        column: cx,
-        row: cy,
-        modifiers,
-    }))))
+    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+        kind, cx, cy, modifiers,
+    )))))
 }
 
 pub(crate) fn parse_csi_normal_mouse(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
@@ -712,15 +757,20 @@ pub(crate) fn parse_csi_normal_mouse(buffer: &[u8]) -> io::Result<Option<Interna
     let cx = u16::from(buffer[4].saturating_sub(33));
     let cy = u16::from(buffer[5].saturating_sub(33));
 
-    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-        kind,
-        column: cx,
-        row: cy,
-        modifiers,
-    }))))
+    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+        kind, cx, cy, modifiers,
+    )))))
 }
 
 pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    parse_csi_sgr_mouse_in(buffer, crate::event::pixel_mouse::window())
+}
+
+/// Parses an SGR mouse report, reading its position as pixels in `pixel_window` if there is one.
+fn parse_csi_sgr_mouse_in(
+    buffer: &[u8],
+    pixel_window: Option<crate::event::pixel_mouse::Window>,
+) -> io::Result<Option<InternalEvent>> {
     // ESC [ < Cb ; Cx ; Cy (;) (M or m)
 
     assert!(buffer.starts_with(b"\x1B[<")); // ESC [ <
@@ -738,7 +788,8 @@ pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEv
 
     // See http://www.xfree86.org/current/ctlseqs.html#Mouse%20Tracking
     // The upper left character position on the terminal is denoted as 1,1.
-    // Subtract 1 to keep it synced with cursor
+    // Subtract 1 to keep it synced with cursor. Pixel positions (mode 1016) are read as 1-based
+    // too, as xterm sends them.
     let cx = next_parsed::<u16>(&mut split)?.saturating_sub(1);
     let cy = next_parsed::<u16>(&mut split)?.saturating_sub(1);
 
@@ -757,12 +808,14 @@ pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEv
         kind
     };
 
-    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-        kind,
-        column: cx,
-        row: cy,
-        modifiers,
-    }))))
+    let located = pixel_window.and_then(|w| crate::event::pixel_mouse::locate(cx, cy, w));
+    let event = match located {
+        Some((column, row, x, y)) => {
+            MouseEvent::new(kind, column, row, modifiers).with_pixel_offset(x, y)
+        }
+        None => MouseEvent::new(kind, cx, cy, modifiers),
+    };
+    Ok(Some(InternalEvent::Event(Event::Mouse(event))))
 }
 
 /// Cb is the byte of a mouse input that contains the button being used, the key modifiers being
@@ -866,6 +919,38 @@ pub(crate) fn parse_utf8_char(buffer: &[u8]) -> io::Result<Option<char>> {
     }
 }
 
+fn parse_dcs(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    // DCS is `ESC P ... ESC \` (ST).
+    assert!(buffer.starts_with(b"\x1BP"));
+
+    let mut i = 2;
+    let end = loop {
+        if i >= buffer.len() {
+            return Ok(None);
+        }
+        if buffer[i] == b'\x1B' {
+            if i + 1 >= buffer.len() {
+                return Ok(None);
+            }
+            if buffer[i + 1] == b'\\' {
+                break i;
+            }
+        }
+        i += 1;
+    };
+
+    // XTVERSION response: `ESC P > | <version string> ESC \`
+    let payload = &buffer[2..end];
+    if let Some(version_bytes) = payload.strip_prefix(b">|") {
+        let version = std::str::from_utf8(version_bytes)
+            .map_err(|_| could_not_parse_event_error())?
+            .to_owned();
+        return Ok(Some(InternalEvent::XtVersionResponse(version)));
+    }
+
+    Err(could_not_parse_event_error())
+}
+
 #[cfg(test)]
 mod tests {
     use crate::event::{KeyEventState, KeyModifiers, MouseButton, MouseEvent};
@@ -962,34 +1047,34 @@ mod tests {
         // parse_csi_rxvt_mouse
         assert_eq!(
             parse_event(b"\x1B[32;30;40;M", false).unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 29,
-                row: 39,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                29,
+                39,
+                KeyModifiers::empty()
+            ))))
         );
 
         // parse_csi_normal_mouse
         assert_eq!(
             parse_event(b"\x1B[M0\x60\x70", false).unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 63,
-                row: 79,
-                modifiers: KeyModifiers::CONTROL,
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                63,
+                79,
+                KeyModifiers::CONTROL
+            ))))
         );
 
         // parse_csi_sgr_mouse
         assert_eq!(
             parse_event(b"\x1B[<0;20;10;M", false).unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                19,
+                9,
+                KeyModifiers::empty()
+            ))))
         );
 
         // parse_utf8_char
@@ -1088,12 +1173,12 @@ mod tests {
     fn test_parse_csi_rxvt_mouse() {
         assert_eq!(
             parse_csi_rxvt_mouse(b"\x1B[32;30;40;M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 29,
-                row: 39,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                29,
+                39,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1101,12 +1186,12 @@ mod tests {
     fn test_parse_csi_normal_mouse() {
         assert_eq!(
             parse_csi_normal_mouse(b"\x1B[M0\x60\x70").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 63,
-                row: 79,
-                modifiers: KeyModifiers::CONTROL,
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                63,
+                79,
+                KeyModifiers::CONTROL
+            ))))
         );
     }
 
@@ -1118,12 +1203,12 @@ mod tests {
     fn test_parse_csi_normal_mouse_zero_coords_clamp() {
         assert_eq!(
             parse_csi_normal_mouse(b"\x1B[M\x20\x20\x20").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 0,
-                row: 0,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                0,
+                0,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1134,12 +1219,12 @@ mod tests {
     fn test_parse_csi_normal_mouse_one_is_zero_indexed() {
         assert_eq!(
             parse_csi_normal_mouse(b"\x1B[M\x20\x21\x22").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 0,
-                row: 1,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                0,
+                1,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1152,12 +1237,12 @@ mod tests {
     fn test_parse_csi_normal_mouse_sub_protocol_bytes_clamp() {
         assert_eq!(
             parse_csi_normal_mouse(b"\x1B[M\x20\x10\x05").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 0,
-                row: 0,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                0,
+                0,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1165,39 +1250,39 @@ mod tests {
     fn test_parse_csi_sgr_mouse() {
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;20;10;M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                19,
+                9,
+                KeyModifiers::empty()
+            ))))
         );
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;20;10M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                19,
+                9,
+                KeyModifiers::empty()
+            ))))
         );
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;20;10;m").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Up(MouseButton::Left),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Up(MouseButton::Left),
+                19,
+                9,
+                KeyModifiers::empty()
+            ))))
         );
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;20;10m").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Up(MouseButton::Left),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Up(MouseButton::Left),
+                19,
+                9,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1208,12 +1293,12 @@ mod tests {
     fn test_parse_csi_sgr_mouse_zero_coords_clamp() {
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;0;0M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 0,
-                row: 0,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                0,
+                0,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1223,12 +1308,12 @@ mod tests {
     fn test_parse_csi_sgr_mouse_one_is_zero_indexed() {
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;1;2M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 0,
-                row: 1,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                0,
+                1,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1593,9 +1678,9 @@ mod tests {
 
     #[test]
     fn test_unrecognised_csi_private_mode_is_error_not_incomplete() {
-        // DECRPM reply CSI ? 2026 ; 2 $ y — final byte ends the sequence.
+        // A made-up CSI ? 1 ; 2 $ x: the final byte ends the sequence.
         // Returning Ok(None) wedges the reader and swallows later input (#1104).
-        let r = parse_event(b"\x1B[?2026;2$y", false);
+        let r = parse_event(b"\x1B[?1;2$x", false);
         assert!(
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
@@ -1606,5 +1691,199 @@ mod tests {
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
+    }
+
+    #[test]
+    fn test_parse_csi_primary_device_attributes_empty() {
+        assert_eq!(
+            parse_csi_primary_device_attributes(b"\x1B[?c").unwrap(),
+            Some(InternalEvent::PrimaryDeviceAttributes(vec![])),
+        );
+    }
+
+    #[test]
+    fn test_parse_csi_primary_device_attributes_multi() {
+        assert_eq!(
+            parse_csi_primary_device_attributes(b"\x1B[?64;1;2;6;9;15;22c").unwrap(),
+            Some(InternalEvent::PrimaryDeviceAttributes(vec![
+                64, 1, 2, 6, 9, 15, 22
+            ])),
+        );
+    }
+
+    #[test]
+    fn test_parse_csi_primary_device_attributes_trailing_semicolon() {
+        assert_eq!(
+            parse_csi_primary_device_attributes(b"\x1B[?1;2;c").unwrap(),
+            Some(InternalEvent::PrimaryDeviceAttributes(vec![1, 2])),
+        );
+    }
+
+    #[test]
+    fn test_parse_csi_primary_device_attributes_malformed() {
+        assert!(parse_csi_primary_device_attributes(b"\x1B[?abc").is_err());
+        assert!(parse_csi_primary_device_attributes(b"\x1B[?99999999c").is_err());
+    }
+
+    #[test]
+    fn test_parse_dcs_xtversion() {
+        assert_eq!(
+            parse_event(b"\x1BP>|tmux 3.3\x1B\\", false).unwrap(),
+            Some(InternalEvent::XtVersionResponse("tmux 3.3".to_owned())),
+        );
+        assert_eq!(
+            parse_event(b"\x1BP>|kitty 0.36.4\x1B\\", false).unwrap(),
+            Some(InternalEvent::XtVersionResponse("kitty 0.36.4".to_owned())),
+        );
+    }
+
+    #[test]
+    fn test_parse_dcs_incomplete() {
+        assert_eq!(parse_event(b"\x1BP>|tmux 3.3", true).unwrap(), None);
+        assert_eq!(parse_event(b"\x1BP>|tmux 3.3\x1B", true).unwrap(), None);
+    }
+
+    #[test]
+    fn test_parse_dcs_unknown_rejected() {
+        assert!(parse_event(b"\x1BPXfoo\x1B\\", false).is_err());
+    }
+
+    #[test]
+    fn test_parse_csi_in_band_resize() {
+        let resize = |columns, rows| Ok(Some(InternalEvent::Event(Event::Resize(columns, rows))));
+        for (input, expected) in [
+            (&b"\x1B[48;24;80;480;800t"[..], resize(80, 24)),
+            // The pixel sizes are optional.
+            (b"\x1B[48;24;80t", resize(80, 24)),
+            (b"\x1B[48;24;80;;t", resize(80, 24)),
+            (b"\x1B[48;0;0t", resize(0, 0)),
+            (b"\x1B[48;65535;65535t", resize(65535, 65535)),
+            // Missing, empty, oversized or non-numeric sizes.
+            (b"\x1B[48t", Err(())),
+            (b"\x1B[48;t", Err(())),
+            (b"\x1B[48;24t", Err(())),
+            (b"\x1B[48;;80t", Err(())),
+            (b"\x1B[48;65536;80t", Err(())),
+            (b"\x1B[48;-1;80t", Err(())),
+            // Other window reports ending in `t` are not resizes.
+            (b"\x1B[8;24;80t", Err(())),
+            (b"\x1B[480;24;80t", Err(())),
+        ] {
+            assert_eq!(
+                parse_event(input, false).map_err(drop),
+                expected,
+                "{}",
+                input.escape_ascii()
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_csi_in_band_resize_split_reads() {
+        let report = b"\x1B[48;24;80;480;800t";
+        for end in 1..report.len() {
+            assert_eq!(
+                parse_event(&report[..end], true).unwrap(),
+                None,
+                "{}",
+                report[..end].escape_ascii()
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_csi_sgr_mouse_pixels() {
+        use MouseButton::Left;
+        use MouseEventKind::{Down, Moved, Up};
+
+        // 80x24 cells of 10x20 pixels; reports are 1-based.
+        const PIXELS: Option<(u16, u16, u16, u16)> = Some((80, 24, 800, 480));
+        let at = |kind, column, row| MouseEvent::new(kind, column, row, KeyModifiers::empty());
+        for (input, window, expected) in [
+            (&b"\x1B[<0;26;46M"[..], None, at(Down(Left), 25, 45)),
+            (
+                b"\x1B[<0;26;46M",
+                PIXELS,
+                at(Down(Left), 2, 2).with_pixel_offset(5, 5),
+            ),
+            (
+                b"\x1B[<0;26;46m",
+                PIXELS,
+                at(Up(Left), 2, 2).with_pixel_offset(5, 5),
+            ),
+            (
+                b"\x1B[<35;26;46M",
+                PIXELS,
+                at(Moved, 2, 2).with_pixel_offset(5, 5),
+            ),
+            (
+                b"\x1B[<0;0;0M",
+                PIXELS,
+                at(Down(Left), 0, 0).with_pixel_offset(0, 0),
+            ),
+            (
+                b"\x1B[<0;65535;65535M",
+                PIXELS,
+                at(Down(Left), 79, 23).with_pixel_offset(9, 19),
+            ),
+            // Without a pixel size the report is read as cells.
+            (
+                b"\x1B[<0;26;46M",
+                Some((80, 24, 0, 0)),
+                at(Down(Left), 25, 45),
+            ),
+        ] {
+            assert_eq!(
+                parse_csi_sgr_mouse_in(input, window).unwrap(),
+                Some(InternalEvent::Event(Event::Mouse(expected))),
+                "{}",
+                input.escape_ascii()
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_csi_dec_mode_report() {
+        use DecModeStatus::*;
+
+        let report = |mode, status| Ok(Some(InternalEvent::DecModeReport(mode, status)));
+        for (input, expected) in [
+            (&b"\x1B[?2026;0$y"[..], report(2026, NotRecognized)),
+            (b"\x1B[?2026;1$y", report(2026, Set)),
+            (b"\x1B[?2026;2$y", report(2026, Reset)),
+            (b"\x1B[?2026;3$y", report(2026, PermanentlySet)),
+            (b"\x1B[?2026;4$y", report(2026, PermanentlyReset)),
+            (b"\x1B[?0;1$y", report(0, Set)),
+            (b"\x1B[?65535;2$y", report(65535, Reset)),
+            // Unknown status, missing or extra fields, oversized mode, missing `$`.
+            (b"\x1B[?2026;5$y", Err(())),
+            (b"\x1B[?2026$y", Err(())),
+            (b"\x1B[?2026;$y", Err(())),
+            (b"\x1B[?;1$y", Err(())),
+            (b"\x1B[?$y", Err(())),
+            (b"\x1B[?2026;1;1$y", Err(())),
+            (b"\x1B[?65536;1$y", Err(())),
+            (b"\x1B[?2026;1y", Err(())),
+        ] {
+            assert_eq!(
+                parse_event(input, false).map_err(drop),
+                expected,
+                "{}",
+                input.escape_ascii()
+            );
+        }
+    }
+
+    #[test]
+    fn test_parse_csi_dec_mode_report_split_reads() {
+        let report = b"\x1B[?2026;2$y";
+        for end in 1..report.len() {
+            assert_eq!(
+                parse_event(&report[..end], true).unwrap(),
+                None,
+                "{}",
+                report[..end].escape_ascii()
+            );
+        }
     }
 }

@@ -25,6 +25,45 @@ fn try_lock_event_reader_for(
     ))
 }
 
+#[cfg(unix)]
+static QUERY_LOCK: Mutex<Queries> = parking_lot::const_mutex(Queries { owed_sentinels: 0 });
+
+/// What the query lock knows about replies still on their way.
+#[cfg(unix)]
+pub(crate) struct Queries {
+    /// DA1 replies owed to queries that stopped waiting for them. Terminals answer in order, so
+    /// every reply before the last of these belongs to one of those queries.
+    pub(crate) owed_sentinels: usize,
+}
+
+/// Serializes terminal queries (a write followed by waiting for the reply).
+///
+/// Replies carry no request id, and several queries share DA1 as their
+/// sentinel, so two queries in flight at once can take each other's replies.
+/// Every query holds this lock from before it writes until it has its reply.
+#[cfg(unix)]
+pub(crate) fn lock_queries() -> MutexGuard<'static, Queries> {
+    QUERY_LOCK.lock()
+}
+
+/// Discards every queued terminal reply. User events are kept.
+///
+/// Must be called with [`lock_queries`] held: then no query is waiting, so any
+/// queued reply is stale (it arrived after its query timed out, or nothing
+/// asked for it) and would otherwise sit in the queue forever.
+#[cfg(unix)]
+pub(crate) fn drain_stale_replies(queries: &mut Queries) -> std::io::Result<()> {
+    // Another thread blocked in `event::read` holds the reader; its queue is left as is.
+    if let Some(mut reader) = try_lock_event_reader_for(Duration::ZERO) {
+        for reply in reader.drain(&crate::event::filter::ReplyFilter)? {
+            if let InternalEvent::PrimaryDeviceAttributes(_) = reply {
+                queries.owed_sentinels = queries.owed_sentinels.saturating_sub(1);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Polls to check if there are any `InternalEvent`s that can be read within the given duration.
 pub(crate) fn poll<F>(timeout: Option<Duration>, filter: &F) -> std::io::Result<bool>
 where
@@ -76,6 +115,14 @@ pub(crate) enum InternalEvent {
     #[cfg(unix)]
     KeyboardEnhancementFlags(KeyboardEnhancementFlags),
     /// Attributes and architectural class of the terminal.
+    ///
+    /// The vec contains the `;`-separated parameters from `ESC [ ? … c`.
     #[cfg(unix)]
-    PrimaryDeviceAttributes,
+    PrimaryDeviceAttributes(Vec<u16>),
+    /// DCS `ESC P > | <name> ESC \` response to an XTVERSION query (`ESC [ > q`).
+    #[cfg(unix)]
+    XtVersionResponse(String),
+    /// A DECRPM report (`ESC [ ? mode ; status $ y`) answering a DECRQM query.
+    #[cfg(unix)]
+    DecModeReport(u16, crate::terminal::DecModeStatus),
 }

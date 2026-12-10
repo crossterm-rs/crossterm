@@ -26,10 +26,22 @@
 
 ## Added ⭐
 
+- Add `EnableGraphemeClustering`/`DisableGraphemeClustering` (mode 2027): the terminal measures
+  text per grapheme cluster, so emoji sequences take the width they draw in.
+- Add `EnableInBandResize`/`DisableInBandResize` (mode 2048): the terminal reports resizes in
+  the input stream, read as `Event::Resize` in order with other input.
+- Add `MouseEvent::pixel_offset`, the pointer's position inside its cell in pixels, and
+  `MouseEvent::with_pixel_offset`.
+- Add `EnablePixelMouse`/`DisablePixelMouse` (mode 1016), which fill in
+  `MouseEvent::pixel_offset`. `column` and `row` stay cells.
 - Add `KeyEvent::with_kind`, `KeyEvent::with_state` and `MouseEvent::new` so key and mouse
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
+- Add `terminal::DecModeCommand`, the DEC private mode a command turns on (`Show`,
+  `EnterAlternateScreen`, `EnableBracketedPaste`, ...).
+- Add `QueryDecMode` (DECRQM) to ask whether the terminal supports a DEC private mode and
+  whether it is on. Build it from the command that sets the mode, or by number.
 
 ## Changed ⚙️
 
@@ -52,6 +64,10 @@
 - Fix `Colors::from(Colored::UnderlineColor(_))` setting the background
   color. `Colors` has no underline field, so the color is now dropped
   instead of being applied to the background.
+- Write terminal queries (such as the cursor position query) to `/dev/tty` when stdout is redirected,
+  instead of into the pipe.
+- Serialize terminal queries (`cursor::position`, `query_keyboard_enhancement_flags`) so concurrent
+  callers can't take each other's replies, and discard stale replies instead of queueing them forever.
 
 # Version 0.29
 

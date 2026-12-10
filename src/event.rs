@@ -159,6 +159,7 @@ macro_rules! impl_is_variant {
 
 pub(crate) mod filter;
 pub(crate) mod internal;
+pub(crate) mod pixel_mouse;
 pub(crate) mod read;
 pub(crate) mod source;
 #[cfg(feature = "event-stream")]
@@ -178,7 +179,8 @@ pub use stream::EventStream;
 #[cfg(feature = "bracketed-paste")]
 pub use commands::{DisableBracketedPaste, EnableBracketedPaste};
 pub use commands::{
-    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
+    DisableFocusChange, DisableInBandResize, DisableMouseCapture, DisablePixelMouse,
+    EnableFocusChange, EnableInBandResize, EnableMouseCapture, EnablePixelMouse,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 pub use key_code::{KeyCode, MediaKeyCode, ModifierKeyCode};
@@ -314,6 +316,23 @@ pub fn try_read() -> Option<Event> {
     }
 }
 
+/// Writes a terminal query to the terminal: to `/dev/tty` with `use-dev-tty` or when stdout is
+/// redirected, and to stdout otherwise. Failing to open `/dev/tty` is an error rather than a write
+/// into the pipe.
+#[cfg(unix)]
+pub(crate) fn write_query(bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{IsTerminal, Write};
+
+    if cfg!(feature = "use-dev-tty") || !std::io::stdout().is_terminal() {
+        let mut tty = std::fs::OpenOptions::new().write(true).open("/dev/tty")?;
+        tty.write_all(bytes)?;
+        return tty.flush();
+    }
+    let mut out = std::io::stdout();
+    out.write_all(bytes)?;
+    out.flush()
+}
+
 /// Represents an event.
 ///
 /// New variants may be added in minor releases as crossterm learns to report more of what
@@ -336,6 +355,10 @@ pub enum Event {
     Paste(String),
     /// A resize event with new dimensions after resize (columns, rows).
     /// **Note** that resize events can occur in batches.
+    ///
+    /// While [`EnableInBandResize`] is on, Unix reports each resize twice (from `SIGWINCH` and
+    /// from the terminal) and once when the mode is enabled, so compare with the last size before
+    /// acting on it.
     Resize(u16, u16),
 }
 
@@ -590,12 +613,12 @@ mod tests {
         KeyEvent::new_with_kind(KeyCode::Esc, KeyModifiers::empty(), KeyEventKind::Release);
     const ESC_REPEAT: KeyEvent =
         KeyEvent::new_with_kind(KeyCode::Esc, KeyModifiers::empty(), KeyEventKind::Repeat);
-    const MOUSE_CLICK: MouseEvent = MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: 1,
-        row: 1,
-        modifiers: KeyModifiers::empty(),
-    };
+    const MOUSE_CLICK: MouseEvent = MouseEvent::new(
+        MouseEventKind::Down(MouseButton::Left),
+        1,
+        1,
+        KeyModifiers::empty(),
+    );
 
     #[test]
     fn event_is() {

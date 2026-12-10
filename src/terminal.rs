@@ -101,10 +101,15 @@ use winapi::um::wincon::ENABLE_WRAP_AT_EOL_OUTPUT;
 use crate::Command;
 use crate::{csi, impl_display};
 
+mod mode;
 pub(crate) mod sys;
 
 #[cfg(feature = "events")]
 pub use sys::supports_keyboard_enhancement;
+
+#[cfg(all(unix, feature = "events"))]
+pub use mode::QueryDecMode;
+pub use mode::{DecModeCommand, DecModeStatus};
 
 /// Tells whether the raw mode is enabled.
 ///
@@ -614,10 +619,123 @@ impl Command for EndSynchronizedUpdate {
     }
 }
 
+/// A command that makes the terminal treat each grapheme cluster as one character (mode 2027).
+///
+/// Without it, many terminals give every code point its own width, so a ZWJ emoji sequence, a
+/// flag or a character with VS16 takes more columns than it draws in, and the cursor ends up
+/// somewhere other than where a width computed per grapheme says. With it on, the terminal
+/// segments text into grapheme clusters and advances the cursor by each cluster's width.
+/// Terminals without the mode ignore it. Supported by e.g. contour, foot, WezTerm and Ghostty
+/// ([specification](https://github.com/contour-terminal/terminal-unicode-core)).
+///
+/// Pair it with [`DisableGraphemeClustering`].
+///
+/// ```no_run
+/// use std::io::stdout;
+/// use crossterm::execute;
+/// use crossterm::terminal::{DisableGraphemeClustering, EnableGraphemeClustering};
+///
+/// execute!(stdout(), EnableGraphemeClustering)?;
+/// // "👩‍🚀" now advances the cursor by two columns, not four.
+/// execute!(stdout(), DisableGraphemeClustering)?;
+/// # std::io::Result::Ok(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnableGraphemeClustering;
+
+impl Command for EnableGraphemeClustering {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?2027h"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        true
+    }
+}
+
+/// A command that returns the terminal to measuring text per code point, undoing
+/// [`EnableGraphemeClustering`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisableGraphemeClustering;
+
+impl Command for DisableGraphemeClustering {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?2027l"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        true
+    }
+}
+
 impl_display!(for ScrollUp);
 impl_display!(for ScrollDown);
 impl_display!(for SetSize);
 impl_display!(for Clear);
+
+/// Query for the terminal's name and version via XTVERSION (`ESC [ > q`).
+///
+/// The terminal responds with a DCS string: `ESC P > | <name> ESC \`.
+/// Returns the raw version string, e.g. `"tmux 3.3"` or `"kitty 0.36.4"`,
+/// or `None` if the terminal does not respond.
+///
+/// Use with [`QueryBatch`](crate::query::QueryBatch):
+///
+/// ```no_run
+/// # #[cfg(unix)] {
+/// use crossterm::terminal::QueryXtVersion;
+/// use crossterm::query::QueryBatch;
+///
+/// let mut batch = QueryBatch::new();
+/// let ver = batch.add(QueryXtVersion);
+/// let results = batch.execute()?;
+/// println!("terminal: {:?}", results.get(&ver)?);
+/// # }
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[cfg(all(unix, feature = "events"))]
+#[derive(Clone)]
+pub struct QueryXtVersion;
+
+#[cfg(all(unix, feature = "events"))]
+#[allow(private_interfaces)]
+impl crate::query::TerminalQuery for QueryXtVersion {
+    type Response = Option<String>;
+
+    fn query_bytes(&self) -> Vec<u8> {
+        b"\x1B[>q".to_vec()
+    }
+
+    fn matches(&self, event: &crate::event::internal::InternalEvent) -> bool {
+        matches!(
+            event,
+            crate::event::internal::InternalEvent::XtVersionResponse(_)
+        )
+    }
+
+    fn extract(
+        &self,
+        event: Option<crate::event::internal::InternalEvent>,
+    ) -> std::io::Result<Option<String>> {
+        match event {
+            Some(crate::event::internal::InternalEvent::XtVersionResponse(s)) => Ok(Some(s)),
+            None => Ok(None),
+            _ => unreachable!(),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
