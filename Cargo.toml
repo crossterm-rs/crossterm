@@ -74,6 +74,7 @@ signal-hook-mio = { version = "0.3", features = ["support-v1_0"], optional = tru
 rustix = { version = "1", default-features = false, features = ["pty", "process"] }
 
 [dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 futures = "0.3"
 futures-timer = "3.0"
 rstest = { version = "0.29", default-features = false }
@@ -82,6 +83,10 @@ serial_test = "4.0.1"
 smol = "2.0"
 temp-env = "0.3.6"
 tokio = { version = "1.44", features = ["full"] }
+
+[[bench]]
+name = "commands"
+harness = false
 
 # Examples
 [[example]]
