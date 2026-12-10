@@ -99,7 +99,7 @@ use winapi::um::wincon::ENABLE_WRAP_AT_EOL_OUTPUT;
 
 #[doc(no_inline)]
 use crate::Command;
-use crate::{csi, impl_display};
+use crate::{csi, csi::write_csi, impl_display};
 
 pub(crate) mod sys;
 
@@ -399,7 +399,7 @@ pub struct ScrollUp(pub u16);
 impl Command for ScrollUp {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
         if self.0 != 0 {
-            write!(f, csi!("{}S"), self.0)?;
+            write_csi!(f, self.0, "S")?;
         }
         Ok(())
     }
@@ -421,7 +421,7 @@ pub struct ScrollDown(pub u16);
 impl Command for ScrollDown {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
         if self.0 != 0 {
-            write!(f, csi!("{}T"), self.0)?;
+            write_csi!(f, self.0, "T")?;
         }
         Ok(())
     }
@@ -470,7 +470,7 @@ pub struct SetSize(pub u16, pub u16);
 
 impl Command for SetSize {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("8;{};{}t"), self.1, self.0)
+        write_csi!(f, "8;", self.1, ";", self.0, "t")
     }
 
     #[cfg(windows)]

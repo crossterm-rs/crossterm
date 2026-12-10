@@ -314,4 +314,5 @@ pub mod clipboard;
 /// A module that exposes one function to check if the current terminal supports ANSI sequences.
 pub mod ansi_support;
 mod command;
+mod csi;
 pub(crate) mod macros;

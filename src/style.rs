@@ -122,7 +122,7 @@ use std::{
 };
 
 use crate::command::execute_fmt;
-use crate::{Command, csi, impl_display};
+use crate::{Command, csi, csi::write_csi, impl_display};
 
 pub use self::{
     attributes::Attributes,
@@ -217,7 +217,7 @@ impl Command for SetForegroundColor {
         if Colored::ansi_color_disabled_memoized() {
             return Ok(());
         }
-        write!(f, csi!("{}m"), Colored::ForegroundColor(self.0))
+        write_csi!(f, Colored::ForegroundColor(self.0), "m")
     }
 
     #[cfg(windows)]
@@ -244,7 +244,7 @@ impl Command for SetBackgroundColor {
         if Colored::ansi_color_disabled_memoized() {
             return Ok(());
         }
-        write!(f, csi!("{}m"), Colored::BackgroundColor(self.0))
+        write_csi!(f, Colored::BackgroundColor(self.0), "m")
     }
 
     #[cfg(windows)]
@@ -271,7 +271,7 @@ impl Command for SetUnderlineColor {
         if Colored::ansi_color_disabled_memoized() {
             return Ok(());
         }
-        write!(f, csi!("{}m"), Colored::UnderlineColor(self.0))
+        write_csi!(f, Colored::UnderlineColor(self.0), "m")
     }
 
     #[cfg(windows)]
@@ -322,15 +322,16 @@ impl Command for SetColors {
         // chars) vs `Esc[38;5;<fg>;48;5;<bg>m` (14 chars)
         match (self.0.foreground, self.0.background) {
             (Some(fg), Some(bg)) => {
-                write!(
+                write_csi!(
                     f,
-                    csi!("{};{}m"),
                     Colored::ForegroundColor(fg),
-                    Colored::BackgroundColor(bg)
+                    ";",
+                    Colored::BackgroundColor(bg),
+                    "m"
                 )
             }
-            (Some(fg), None) => write!(f, csi!("{}m"), Colored::ForegroundColor(fg)),
-            (None, Some(bg)) => write!(f, csi!("{}m"), Colored::BackgroundColor(bg)),
+            (Some(fg), None) => write_csi!(f, Colored::ForegroundColor(fg), "m"),
+            (None, Some(bg)) => write_csi!(f, Colored::BackgroundColor(bg), "m"),
             (None, None) => Ok(()),
         }
     }
@@ -359,7 +360,7 @@ pub struct SetAttribute(pub Attribute);
 
 impl Command for SetAttribute {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}m"), self.0.sgr())
+        write_csi!(f, self.0, "m")
     }
 
     #[cfg(windows)]

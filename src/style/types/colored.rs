@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+use crate::csi::{CsiPart, write_parts};
 use crate::style::{Color, parse_next_u8};
 
 /// Represents a foreground or background color.
@@ -114,11 +115,20 @@ impl Colored {
 
 impl fmt::Display for Colored {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let color;
-
         if Self::ansi_color_disabled_memoized() {
             return Ok(());
         }
+        self.write_to(f)
+    }
+}
+
+/// Doesn't check `NO_COLOR`, so commands have to check it before they write a color.
+///
+/// They need to anyway, to avoid writing a sequence with no parameters. Checking again here adds
+/// about 35% to the cost of setting two RGB colors.
+impl CsiPart for Colored {
+    fn write_to(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        let color;
 
         match *self {
             Colored::ForegroundColor(new_color) => {
@@ -164,8 +174,8 @@ impl fmt::Display for Colored {
             Color::DarkCyan => f.write_str("5;6"),
             Color::White => f.write_str("5;15"),
             Color::Grey => f.write_str("5;7"),
-            Color::Rgb { r, g, b } => write!(f, "2;{r};{g};{b}"),
-            Color::AnsiValue(val) => write!(f, "5;{val}"),
+            Color::Rgb { r, g, b } => write_parts!(f, "2;", r, ";", g, ";", b),
+            Color::AnsiValue(val) => write_parts!(f, "5;", val),
             _ => Ok(()),
         }
     }
