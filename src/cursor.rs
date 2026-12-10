@@ -409,6 +409,66 @@ impl Command for SetCursorStyle {
     }
 }
 
+/// Query for the cursor position (`ESC [ 6 n`), as a zero-based `(column, row)`.
+///
+/// Returns `None` if the terminal does not answer. Unlike [`position`], it shares a round trip
+/// with other queries in a [`QueryBatch`](crate::query::QueryBatch). Added twice with a command
+/// [queued](crate::query::QueryBatch::queue) in between, it measures what the command did, such as
+/// how many columns the terminal draws some text in:
+///
+/// ```no_run
+/// # #[cfg(unix)] {
+/// use crossterm::cursor::QueryCursorPosition;
+/// use crossterm::query::QueryBatch;
+/// use crossterm::style::Print;
+///
+/// let mut batch = QueryBatch::new();
+/// let before = batch.add(QueryCursorPosition);
+/// batch.queue(Print("👩‍🚀"))?;
+/// let after = batch.add(QueryCursorPosition);
+/// let results = batch.execute()?;
+///
+/// if let (Some((start, _)), Some((end, _))) = (results.get(&before)?, results.get(&after)?) {
+///     println!("drawn {} columns wide", end - start);
+/// }
+/// # }
+/// # Ok::<(), std::io::Error>(())
+/// ```
+///
+/// Some terminals send Shift+F3 as `ESC [ 1 ; 2 R`, the same bytes as a cursor position. Pressed
+/// while a batch waits, it can be taken for the reply.
+#[cfg(all(unix, feature = "events"))]
+#[derive(Clone)]
+pub struct QueryCursorPosition;
+
+#[cfg(all(unix, feature = "events"))]
+#[allow(private_interfaces)]
+impl crate::query::TerminalQuery for QueryCursorPosition {
+    type Response = Option<(u16, u16)>;
+
+    fn query_bytes(&self) -> Vec<u8> {
+        b"\x1B[6n".to_vec()
+    }
+
+    fn matches(&self, event: &crate::event::internal::InternalEvent) -> bool {
+        matches!(
+            event,
+            crate::event::internal::InternalEvent::CursorPosition(..)
+        )
+    }
+
+    fn extract(
+        &self,
+        event: Option<crate::event::internal::InternalEvent>,
+    ) -> std::io::Result<Option<(u16, u16)>> {
+        match event {
+            Some(crate::event::internal::InternalEvent::CursorPosition(x, y)) => Ok(Some((x, y))),
+            None => Ok(None),
+            _ => unreachable!(),
+        }
+    }
+}
+
 impl_display!(for MoveTo);
 impl_display!(for MoveToColumn);
 impl_display!(for MoveToRow);
