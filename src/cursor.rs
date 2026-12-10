@@ -69,7 +69,7 @@
 
 use std::fmt;
 
-use crate::{Command, csi, impl_display};
+use crate::{Command, csi, csi::write_csi, impl_display};
 
 pub(crate) mod sys;
 
@@ -86,7 +86,7 @@ pub struct MoveTo(pub u16, pub u16);
 
 impl Command for MoveTo {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{};{}H"), self.1 + 1, self.0 + 1)
+        write_csi!(f, self.1 + 1, ";", self.0 + 1, "H")
     }
 
     #[cfg(windows)]
@@ -108,7 +108,7 @@ pub struct MoveToNextLine(pub u16);
 
 impl Command for MoveToNextLine {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}E"), self.0)?;
+        write_csi!(f, self.0, "E")?;
         Ok(())
     }
 
@@ -134,7 +134,7 @@ pub struct MoveToPreviousLine(pub u16);
 
 impl Command for MoveToPreviousLine {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}F"), self.0)?;
+        write_csi!(f, self.0, "F")?;
         Ok(())
     }
 
@@ -157,7 +157,7 @@ pub struct MoveToColumn(pub u16);
 
 impl Command for MoveToColumn {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}G"), self.0 + 1)?;
+        write_csi!(f, self.0 + 1, "G")?;
         Ok(())
     }
 
@@ -177,7 +177,7 @@ pub struct MoveToRow(pub u16);
 
 impl Command for MoveToRow {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}d"), self.0 + 1)?;
+        write_csi!(f, self.0 + 1, "d")?;
         Ok(())
     }
 
@@ -199,7 +199,7 @@ pub struct MoveUp(pub u16);
 
 impl Command for MoveUp {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}A"), self.0)?;
+        write_csi!(f, self.0, "A")?;
         Ok(())
     }
 
@@ -221,7 +221,7 @@ pub struct MoveRight(pub u16);
 
 impl Command for MoveRight {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}C"), self.0)?;
+        write_csi!(f, self.0, "C")?;
         Ok(())
     }
 
@@ -243,7 +243,7 @@ pub struct MoveDown(pub u16);
 
 impl Command for MoveDown {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}B"), self.0)?;
+        write_csi!(f, self.0, "B")?;
         Ok(())
     }
 
@@ -265,7 +265,7 @@ pub struct MoveLeft(pub u16);
 
 impl Command for MoveLeft {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}D"), self.0)?;
+        write_csi!(f, self.0, "D")?;
         Ok(())
     }
 
