@@ -619,8 +619,204 @@ impl_display!(for ScrollDown);
 impl_display!(for SetSize);
 impl_display!(for Clear);
 
+/// Query for the terminal's name and version via XTVERSION (`ESC [ > q`).
+///
+/// The terminal responds with a DCS string: `ESC P > | <name> ESC \`.
+/// Returns the raw version string, e.g. `"tmux 3.3"` or `"kitty 0.36.4"`,
+/// or `None` if the terminal does not respond.
+///
+/// Use with [`QueryBatch`](crate::query::QueryBatch):
+///
+/// ```no_run
+/// # #[cfg(unix)] {
+/// use crossterm::terminal::QueryXtVersion;
+/// use crossterm::query::QueryBatch;
+///
+/// let mut batch = QueryBatch::new();
+/// let ver = batch.add(QueryXtVersion);
+/// let results = batch.execute()?;
+/// println!("terminal: {:?}", results.get(&ver)?);
+/// # }
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[cfg(all(unix, feature = "events"))]
+#[derive(Clone)]
+pub struct QueryXtVersion;
+
+#[cfg(all(unix, feature = "events"))]
+#[allow(private_interfaces)]
+impl crate::query::TerminalQuery for QueryXtVersion {
+    type Response = Option<String>;
+
+    fn query_bytes(&self) -> Vec<u8> {
+        b"\x1B[>q".to_vec()
+    }
+
+    fn matches(&self, event: &crate::event::internal::InternalEvent) -> bool {
+        matches!(
+            event,
+            crate::event::internal::InternalEvent::XtVersionResponse(_)
+        )
+    }
+
+    fn extract(
+        &self,
+        event: Option<crate::event::internal::InternalEvent>,
+    ) -> std::io::Result<Option<String>> {
+        match event {
+            Some(crate::event::internal::InternalEvent::XtVersionResponse(s)) => Ok(Some(s)),
+            None => Ok(None),
+            _ => unreachable!(),
+        }
+    }
+}
+
+/// Query the terminal's active [keyboard enhancement flags] (`ESC [ ? u`).
+///
+/// The response is `None` when the terminal does not implement the kitty
+/// keyboard protocol. See also [`supports_keyboard_enhancement`].
+///
+/// ```no_run
+/// # #[cfg(unix)] {
+/// use crossterm::query::QueryBatch;
+/// use crossterm::terminal::QueryKeyboardEnhancementFlags;
+///
+/// let mut batch = QueryBatch::new();
+/// let flags = batch.add(QueryKeyboardEnhancementFlags);
+/// let results = batch.execute()?;
+/// println!("keyboard enhancement flags: {:?}", results.get(&flags)?);
+/// # }
+/// # Ok::<(), std::io::Error>(())
+/// ```
+///
+/// [keyboard enhancement flags]: crate::event::KeyboardEnhancementFlags
+#[cfg(all(unix, feature = "events"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueryKeyboardEnhancementFlags;
+
+#[cfg(all(unix, feature = "events"))]
+#[allow(private_interfaces)]
+impl crate::query::TerminalQuery for QueryKeyboardEnhancementFlags {
+    type Response = Option<crate::event::KeyboardEnhancementFlags>;
+
+    fn query_bytes(&self) -> Vec<u8> {
+        b"\x1B[?u".to_vec()
+    }
+
+    fn matches(&self, event: &crate::event::internal::InternalEvent) -> bool {
+        matches!(
+            event,
+            crate::event::internal::InternalEvent::KeyboardEnhancementFlags(_)
+        )
+    }
+
+    fn extract(
+        &self,
+        event: Option<crate::event::internal::InternalEvent>,
+    ) -> std::io::Result<Self::Response> {
+        match event {
+            Some(crate::event::internal::InternalEvent::KeyboardEnhancementFlags(flags)) => {
+                Ok(Some(flags))
+            }
+            None => Ok(None),
+            _ => unreachable!(),
+        }
+    }
+}
+
+/// Query the terminal's [primary device attributes] (DA1, `ESC [ c`).
+///
+/// DA1 is answered by practically every terminal emulator, which is why
+/// [`QueryBatch`](crate::query::QueryBatch) sends it as its end-of-batch
+/// sentinel. This query relies on that: it writes no bytes of its own and
+/// returns the parameters of the sentinel's reply. A `None` response therefore
+/// means the batch timed out before the terminal answered, which also means any
+/// other `None` in the same batch is inconclusive.
+///
+/// ```no_run
+/// # #[cfg(unix)] {
+/// use crossterm::query::QueryBatch;
+/// use crossterm::terminal::QueryPrimaryDeviceAttributes;
+///
+/// let mut batch = QueryBatch::new();
+/// let da1 = batch.add(QueryPrimaryDeviceAttributes);
+/// let results = batch.execute()?;
+/// match results.get(&da1)? {
+///     Some(attributes) => println!("sixel: {}", attributes.contains(&4)),
+///     None => println!("the terminal did not answer"),
+/// }
+/// # }
+/// # Ok::<(), std::io::Error>(())
+/// ```
+///
+/// [primary device attributes]: https://vt100.net/docs/vt510-rm/DA1.html
+#[cfg(all(unix, feature = "events"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueryPrimaryDeviceAttributes;
+
+#[cfg(all(unix, feature = "events"))]
+#[allow(private_interfaces)]
+impl crate::query::TerminalQuery for QueryPrimaryDeviceAttributes {
+    type Response = Option<Vec<u16>>;
+
+    fn query_bytes(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn matches(&self, event: &crate::event::internal::InternalEvent) -> bool {
+        matches!(
+            event,
+            crate::event::internal::InternalEvent::PrimaryDeviceAttributes(_)
+        )
+    }
+
+    fn extract(
+        &self,
+        event: Option<crate::event::internal::InternalEvent>,
+    ) -> std::io::Result<Self::Response> {
+        match event {
+            Some(crate::event::internal::InternalEvent::PrimaryDeviceAttributes(attrs)) => {
+                Ok(Some(attrs))
+            }
+            None => Ok(None),
+            _ => unreachable!(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(all(unix, feature = "events"))]
+    mod queries {
+        use crate::event::{KeyboardEnhancementFlags, internal::InternalEvent};
+        use crate::query::TerminalQuery;
+        use crate::terminal::{QueryKeyboardEnhancementFlags, QueryPrimaryDeviceAttributes};
+
+        #[test]
+        fn keyboard_enhancement_flags_query() {
+            let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
+            let reply = InternalEvent::KeyboardEnhancementFlags(flags);
+            let query = QueryKeyboardEnhancementFlags;
+            assert_eq!(query.query_bytes(), b"\x1B[?u");
+            assert!(query.matches(&reply));
+            assert!(!query.matches(&InternalEvent::PrimaryDeviceAttributes(vec![])));
+            assert_eq!(query.extract(Some(reply)).unwrap(), Some(flags));
+            // No reply before the DA1 sentinel: the protocol is unsupported.
+            assert_eq!(query.extract(None).unwrap(), None);
+        }
+
+        #[test]
+        fn primary_device_attributes_query() {
+            let reply = InternalEvent::PrimaryDeviceAttributes(vec![62, 4]);
+            let query = QueryPrimaryDeviceAttributes;
+            // Piggybacks on the batch's own DA1 sentinel.
+            assert!(query.query_bytes().is_empty());
+            assert!(query.matches(&reply));
+            assert_eq!(query.extract(Some(reply)).unwrap(), Some(vec![62, 4]));
+            assert_eq!(query.extract(None).unwrap(), None);
+        }
+    }
+
     use std::{io::stdout, thread, time};
 
     use crate::execute;

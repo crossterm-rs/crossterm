@@ -314,6 +314,23 @@ pub fn try_read() -> Option<Event> {
     }
 }
 
+/// Writes a terminal query to the terminal: to `/dev/tty` with `use-dev-tty` or when stdout is
+/// redirected, and to stdout otherwise. Failing to open `/dev/tty` is an error rather than a write
+/// into the pipe.
+#[cfg(unix)]
+pub(crate) fn write_query(bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{IsTerminal, Write};
+
+    if cfg!(feature = "use-dev-tty") || !std::io::stdout().is_terminal() {
+        let mut tty = std::fs::OpenOptions::new().write(true).open("/dev/tty")?;
+        tty.write_all(bytes)?;
+        return tty.flush();
+    }
+    let mut out = std::io::stdout();
+    out.write_all(bytes)?;
+    out.flush()
+}
+
 /// Represents an event.
 ///
 /// New variants may be added in minor releases as crossterm learns to report more of what
