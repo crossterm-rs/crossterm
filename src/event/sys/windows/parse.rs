@@ -322,11 +322,13 @@ fn get_ctrl_letter(key_event: &KeyEventRecord) -> Option<char> {
     }
 }
 
-/// ConPTY synthesizes `vk = ch + 0x40` for C0 control characters, so NUL (Ctrl+Space) becomes
-/// 0x40, an unassigned virtual key that `ToUnicodeEx` cannot translate.
+/// The virtual key that ConPTY reports for NUL (Ctrl+Space) on some keyboard layouts.
+///
+/// ConPTY looks up the key for NUL with `VkKeyScanW(0)`, so the result depends on the layout. 0x40
+/// is an unassigned virtual key, so `ToUnicodeEx` cannot translate it.
 const VK_NUL_CONPTY: u16 = 0x40;
 
-/// Ctrl+Space arrives without a character: map it to `' '` like other platforms do.
+/// Maps a NUL key record from ConPTY to `' '`, as the Unix parser does for a NUL byte.
 fn ctrl_space_fallback(
     virtual_key_code: u16,
     u_char: u16,

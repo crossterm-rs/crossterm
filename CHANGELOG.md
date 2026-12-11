@@ -61,7 +61,8 @@
 - Fix Ctrl+letter key events on Windows with non-Latin keyboard layouts such as Russian or Armenian,
   which reported the layout's character (Ctrl+Cyrillic `с`) instead of the letter (Ctrl+`c`).
   Ctrl+letter events now also ignore Caps Lock, as they do on Unix.
-- Report Ctrl+Space on Windows when ConPTY delivers it as a NUL key record (virtual key `0x40`).
+- Report Ctrl+Space on Windows when ConPTY delivers it as a NUL key record with virtual key `0x40`,
+  as it does on some keyboard layouts.
 
 # Version 0.29
 
