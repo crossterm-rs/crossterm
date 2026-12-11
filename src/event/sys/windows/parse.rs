@@ -200,6 +200,8 @@ fn parse_key_event_record(key_event: &KeyEventRecord) -> Option<WindowsKeyEvent>
     // An Alt key release that carries a u_char value completes an Alt code. The console also
     // delivers pasted characters that the keyboard layout cannot type this way. The character is
     // reported as a key press, because this record is the only one that carries it.
+    // .NET does the same:
+    // https://github.com/dotnet/runtime/blob/9efd510a2afa5a125e4d14c60d27a4ed585331a7/src/libraries/System.Console/src/System/ConsolePal.Windows.cs#L216-L221
     let is_alt_code = virtual_key_code == VK_MENU && !key_event.key_down && key_event.u_char != 0;
     if is_alt_code {
         let utf16 = key_event.u_char;
