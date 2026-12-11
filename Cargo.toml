@@ -44,9 +44,9 @@ event-stream = ["dep:futures-core", "events"]
 serde = ["dep:serde", "bitflags/serde"]
 
 ## Enables raw file descriptor polling / selecting instead of mio.
-use-dev-tty = ["filedescriptor", "rustix/process"]
+use-dev-tty = ["dep:filedescriptor", "rustix/process"]
 
-## Enables interacting with a host clipboard via [`clipboard`](clipboard/index.html)
+## Enables interacting with a host clipboard via [`clipboard`]
 osc52 = ["dep:base64"]
 
 [dependencies]
@@ -76,8 +76,9 @@ rustix = { version = "1", default-features = false, features = ["pty", "process"
 [dev-dependencies]
 futures = "0.3"
 futures-timer = "3.0"
+rstest = { version = "0.29", default-features = false }
 serde_json = "1.0"
-serial_test = "3.0.0"
+serial_test = "4.0.1"
 smol = "2.0"
 temp-env = "0.3.6"
 tokio = { version = "1.44", features = ["full"] }

@@ -45,9 +45,26 @@
   bytes encoded the protocol origin (panic in debug, wrap to 65535
   in release). Affects `parse_csi_normal_mouse`, `parse_csi_rxvt_mouse`,
   `parse_csi_sgr_mouse`, and `parse_csi_cursor_position`.
+- Fix arithmetic overflow and out-of-range errors on the Windows legacy-console
+  cursor path when the requested count went past the edge (panic in debug, wrap
+  in release). `MoveUp`, `MoveLeft`, `MoveToPreviousLine`, `MoveRight`,
+  `MoveDown`, and `MoveToNextLine` now clamp at the screen buffer edge.
 - Fix `Colors::from(Colored::UnderlineColor(_))` setting the background
   color. `Colors` has no underline field, so the color is now dropped
   instead of being applied to the background.
+- Fix emoji and other characters outside the Basic Multilingual Plane being dropped
+  on Windows when pasted into Windows Terminal or inserted from the emoji panel (#1072).
+- Fix characters entered as Windows Alt codes being reported as key releases. The console
+  delivers the character on the Alt key release, and it also uses Alt codes for pasted characters
+  that the keyboard layout cannot type, so code that handles only key presses dropped them. They
+  are now key presses.
+- Fix Ctrl+letter key events on Windows with non-Latin keyboard layouts such as Russian or Armenian,
+  which reported the layout's character (Ctrl+Cyrillic `с`) instead of the letter (Ctrl+`c`).
+  Ctrl+letter events now also ignore Caps Lock, as they do on Unix.
+- Report Ctrl+Space on Windows when ConPTY delivers it as a NUL key record with virtual key `0x40`,
+  as it does on some keyboard layouts.
+- Fix Escape being dropped on Windows when it starts a terminal reply or an escape sequence that
+  ConPTY passes through, such as `ESC[13;2u`. It is now reported as `KeyCode::Esc`.
 
 # Version 0.29
 
@@ -136,7 +153,7 @@
 # Version 0.26.0
 ## Added ⭐
 
-- Add `SetCursorStyle` to set the cursor apearance and visibility. (#742)
+- Add `SetCursorStyle` to set the cursor appearance and visibility. (#742)
 - Add a function to check if kitty keyboard enhancement protocol is available. (#732)
 - Add filedescriptors poll in order to move away from mio in the future (can be used via `use-dev-tty`). (#735)
 
@@ -163,7 +180,7 @@ We removed the `Copy` from `Event` because the new `Paste` event, which contains
   - Right/left SHIFT, Control, Alt, Super, Hyper, Meta
   - IsoLevel3Shift, IsoLevel5Shift
   - Capslock, scroll lock, numlock
-  - Printscreen, pauze, menue, keyboard begin.
+  - Printscreen, pause, menu, keyboard begin.
 - Create `SetStyle` command to allow setting various styling in one command.
 - Terminal Focus events (see `Event::FocusGained` and `Event::FocusLost`)
 
@@ -772,7 +789,7 @@ These points are related to the features like `Alternatescreen` and managing the
 
     For unix systems we store the handle gotten from `stdout()` for windows systems that are not supporting ANSI escape codes we store WinApi `HANDLE` struct witch will provide access to the current screen.
 
-So to recap this `Context` struct is a wrapper for a type that manges terminal state changes.
+So to recap this `Context` struct is a wrapper for a type that manages terminal state changes.
 When this `Context` goes out of scope all changes made will be undone.
 Also is this `Context` is a wrapper for access to the current console screen.
 

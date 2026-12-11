@@ -12,7 +12,7 @@ default:
     @just --list
 
 # Run the required checks for the current operating system.
-ci: format clippy docs doctest test msrv features package dependency-policy workflow-integrity
+ci: format typos clippy docs doctest test msrv features package dependency-policy workflow-integrity
 
 # Check Rust formatting.
 format:
@@ -21,6 +21,10 @@ format:
 # Apply formatting, including optional nightly comment and Rustdoc code formatting.
 format-nightly:
     cargo +nightly fmt --all
+
+# Check spelling. typos only auto-discovers config in the repo root, so pass it explicitly.
+typos:
+    typos --config .config/typos.toml
 
 # Check stable Rust warnings.
 clippy:
@@ -91,7 +95,7 @@ dependency-policy:
 
 # Check GitHub Actions syntax and security.
 workflow-integrity:
-    actionlint
+    jactionlint
     zizmor --offline --strict-collection .
 
 # Preview Clippy lints expected in the next stable Rust release.
