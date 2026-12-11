@@ -40,8 +40,9 @@ doctest:
     cargo test --locked --doc --all-features
 
 # Run the main test suite.
+[env("RUST_TEST_THREADS", "1")]
 test:
-    cargo test --locked --all-targets --all-features -- --test-threads 1
+    cargo test --locked --all-targets --all-features
 
 # Check both configurations covered by the minimum supported Rust version.
 msrv:

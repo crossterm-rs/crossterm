@@ -34,6 +34,9 @@
 ## Changed ⚙️
 
 - Migrate the crate to the Rust 2024 edition. This does not raise the MSRV beyond Rust 1.85.
+- Speed up color, attribute and cursor commands by writing each control sequence in a single write.
+  Setting two RGB colors used to take 17. This more than doubles the frame rate of an app that
+  changes the color of every cell.
 
 ## Fixed 🐛
 
