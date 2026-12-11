@@ -37,6 +37,7 @@
 
 ## Fixed 🐛
 
+- Fix a large paste keeping its memory allocated for the rest of the process on Unix.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
