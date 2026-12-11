@@ -255,7 +255,10 @@ fn parse_key_event_record(key_event: &KeyEventRecord) -> Option<WindowsKeyEvent>
                     // character the key normally maps to on the user's keyboard layout.
                     // The keys that intentionally generate control codes (ESC, ENTER, TAB, etc.)
                     // are handled by their virtual key codes above.
-                    get_char_for_key(key_event).map(KeyCode::Char)
+                    // Ctrl+letter is reported by its letter, so shortcuts work on any layout.
+                    get_ctrl_letter(key_event)
+                        .or_else(|| get_char_for_key(key_event))
+                        .map(KeyCode::Char)
                 }
                 surrogate @ 0xD800..=0xDFFF => {
                     // The emoji panel and Windows Terminal paste send a press and a release for
@@ -288,6 +291,32 @@ fn parse_key_event_record(key_event: &KeyEventRecord) -> Option<WindowsKeyEvent>
     }
 
     None
+}
+
+/// Returns the ASCII letter for a Ctrl+letter key on any keyboard layout, or `None` for other keys.
+///
+/// Only Shift selects the uppercase letter. Caps Lock is ignored, as it is on Unix.
+fn get_ctrl_letter(key_event: &KeyEventRecord) -> Option<char> {
+    let modifiers = KeyModifiers::from(&key_event.control_key_state);
+    // Windows reports AltGr as Ctrl+Alt, and AltGr types layout characters.
+    if !modifiers.contains(KeyModifiers::CONTROL) || modifiers.contains(KeyModifiers::ALT) {
+        return None;
+    }
+
+    let index = match (key_event.u_char, key_event.virtual_key_code) {
+        // Ctrl+A to Ctrl+Z produce the control codes 0x01 to 0x1a.
+        (control_code @ 0x01..=0x1a, _) => control_code - 0x01,
+        // Some layouts, such as Armenian, produce no character for Ctrl+Shift+letter. The virtual
+        // key codes 0x41 to 0x5a are the A to Z keys.
+        (0x00, letter_key @ 0x41..=0x5a) => letter_key - 0x41,
+        _ => return None,
+    };
+    let letter = char::from(b'a' + index as u8);
+    if modifiers.contains(KeyModifiers::SHIFT) {
+        Some(letter.to_ascii_uppercase())
+    } else {
+        Some(letter)
+    }
 }
 
 // The 'y' position of a mouse event or resize event is not relative to the window but absolute to
@@ -377,26 +406,10 @@ fn parse_mouse_event_record(
 #[cfg(test)]
 mod tests {
     use crossterm_winapi::InputRecord;
+    use rstest::rstest;
     use winapi::um::wincon::{INPUT_RECORD, KEY_EVENT};
 
     use super::*;
-
-    fn key_record(virtual_key_code: i32, unit: u16, key_down: bool) -> KeyEventRecord {
-        // `ControlKeyState` has no public constructor, so convert a zeroed record instead.
-        // SAFETY: `INPUT_RECORD` contains only integers and unions of integer records.
-        let mut record: INPUT_RECORD = unsafe { std::mem::zeroed() };
-        record.EventType = KEY_EVENT;
-        let InputRecord::KeyEvent(key) = InputRecord::from(record) else {
-            panic!("expected a key input record");
-        };
-        KeyEventRecord {
-            virtual_key_code: virtual_key_code as u16,
-            u_char: unit,
-            key_down,
-            repeat_count: 1,
-            ..key
-        }
-    }
 
     #[test]
     fn pairs_pasted_surrogates_across_key_releases() {
@@ -427,5 +440,73 @@ mod tests {
             .map(|unit| handle_key_event(key_record(VK_MENU, unit, false), &mut buffer));
         let press = Event::Key(KeyEvent::new(KeyCode::Char('🔵'), KeyModifiers::NONE));
         assert_eq!(events, [None, Some(press)]);
+    }
+
+    #[rstest]
+    #[case(0x41, 0x01, LEFT_CTRL_PRESSED, 'a')]
+    #[case(0x43, 0x03, LEFT_CTRL_PRESSED, 'c')]
+    #[case(0x5a, 0x1a, LEFT_CTRL_PRESSED, 'z')]
+    #[case(0x43, 0x03, RIGHT_CTRL_PRESSED, 'c')]
+    #[case(0x43, 0x03, LEFT_CTRL_PRESSED | SHIFT_PRESSED, 'C')]
+    #[case(0x43, 0x03, LEFT_CTRL_PRESSED | CAPSLOCK_ON, 'c')]
+    #[case(0x43, 0x03, LEFT_CTRL_PRESSED | SHIFT_PRESSED | CAPSLOCK_ON, 'C')]
+    #[case::synthesized_without_a_key(0, 0x03, LEFT_CTRL_PRESSED, 'c')]
+    #[case::armenian_ctrl_shift(0x43, 0, LEFT_CTRL_PRESSED | SHIFT_PRESSED, 'C')]
+    #[case::no_character_first_key(0x41, 0, LEFT_CTRL_PRESSED | CAPSLOCK_ON, 'a')]
+    #[case::no_character_last_key(0x5a, 0, LEFT_CTRL_PRESSED | CAPSLOCK_ON, 'z')]
+    #[case::cyrillic_character(0x43, 'с' as u16, LEFT_CTRL_PRESSED, 'с')]
+    #[case::polish_alt_gr_character(0x41, 'ą' as u16, LEFT_CTRL_PRESSED | RIGHT_ALT_PRESSED, 'ą')]
+    fn ctrl_key_reports_character(
+        #[case] virtual_key_code: i32,
+        #[case] unit: u16,
+        #[case] control_key_state: u32,
+        #[case] expected: char,
+        #[values(true, false)] key_down: bool,
+    ) {
+        let record = key_record_with_state(virtual_key_code, unit, key_down, control_key_state);
+        let modifiers = KeyModifiers::from(&record.control_key_state);
+        let Some(Event::Key(event)) = handle_key_event(record, &mut None) else {
+            panic!("expected a key event");
+        };
+        // `KeyEvent` equality ignores the letter's case when Shift is held, so compare the fields.
+        assert_eq!(event.code, KeyCode::Char(expected));
+        assert_eq!(event.modifiers, modifiers);
+        assert_eq!(event.is_press(), key_down);
+    }
+
+    #[test]
+    fn alt_gr_control_code_uses_the_layout() {
+        // Virtual key 0 has no character in any layout, so the layout lookup finds nothing.
+        let state = LEFT_CTRL_PRESSED | RIGHT_ALT_PRESSED;
+        let event = handle_key_event(key_record_with_state(0, 0x03, true, state), &mut None);
+        assert_eq!(event, None);
+    }
+
+    fn key_record(virtual_key_code: i32, unit: u16, key_down: bool) -> KeyEventRecord {
+        key_record_with_state(virtual_key_code, unit, key_down, 0)
+    }
+
+    fn key_record_with_state(
+        virtual_key_code: i32,
+        unit: u16,
+        key_down: bool,
+        control_key_state: u32,
+    ) -> KeyEventRecord {
+        // `ControlKeyState` has no public constructor, so convert an `INPUT_RECORD` instead.
+        // SAFETY: `INPUT_RECORD` contains only integers and unions of integer records.
+        let mut record: INPUT_RECORD = unsafe { std::mem::zeroed() };
+        record.EventType = KEY_EVENT;
+        // SAFETY: `EventType` selects the `KeyEvent` member of the union.
+        unsafe { record.Event.KeyEvent_mut() }.dwControlKeyState = control_key_state;
+        let InputRecord::KeyEvent(key) = InputRecord::from(record) else {
+            panic!("expected a key input record");
+        };
+        KeyEventRecord {
+            virtual_key_code: virtual_key_code as u16,
+            u_char: unit,
+            key_down,
+            repeat_count: 1,
+            ..key
+        }
     }
 }
