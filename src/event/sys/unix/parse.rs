@@ -682,12 +682,9 @@ pub(crate) fn parse_csi_rxvt_mouse(buffer: &[u8]) -> io::Result<Option<InternalE
     let cx = next_parsed::<u16>(&mut split)?.saturating_sub(1);
     let cy = next_parsed::<u16>(&mut split)?.saturating_sub(1);
 
-    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-        kind,
-        column: cx,
-        row: cy,
-        modifiers,
-    }))))
+    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+        kind, cx, cy, modifiers,
+    )))))
 }
 
 pub(crate) fn parse_csi_normal_mouse(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
@@ -712,15 +709,20 @@ pub(crate) fn parse_csi_normal_mouse(buffer: &[u8]) -> io::Result<Option<Interna
     let cx = u16::from(buffer[4].saturating_sub(33));
     let cy = u16::from(buffer[5].saturating_sub(33));
 
-    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-        kind,
-        column: cx,
-        row: cy,
-        modifiers,
-    }))))
+    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+        kind, cx, cy, modifiers,
+    )))))
 }
 
 pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    parse_csi_sgr_mouse_in(buffer, crate::event::pixel_mouse::window())
+}
+
+/// Parses an SGR mouse report, reading its position as pixels in `pixel_window` if there is one.
+fn parse_csi_sgr_mouse_in(
+    buffer: &[u8],
+    pixel_window: Option<crate::event::pixel_mouse::Window>,
+) -> io::Result<Option<InternalEvent>> {
     // ESC [ < Cb ; Cx ; Cy (;) (M or m)
 
     assert!(buffer.starts_with(b"\x1B[<")); // ESC [ <
@@ -738,7 +740,8 @@ pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEv
 
     // See http://www.xfree86.org/current/ctlseqs.html#Mouse%20Tracking
     // The upper left character position on the terminal is denoted as 1,1.
-    // Subtract 1 to keep it synced with cursor
+    // Subtract 1 to keep it synced with cursor. Pixel positions (mode 1016) are read as 1-based
+    // too, as xterm sends them.
     let cx = next_parsed::<u16>(&mut split)?.saturating_sub(1);
     let cy = next_parsed::<u16>(&mut split)?.saturating_sub(1);
 
@@ -757,12 +760,14 @@ pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEv
         kind
     };
 
-    Ok(Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-        kind,
-        column: cx,
-        row: cy,
-        modifiers,
-    }))))
+    let located = pixel_window.and_then(|w| crate::event::pixel_mouse::locate(cx, cy, w));
+    let event = match located {
+        Some((column, row, x, y)) => {
+            MouseEvent::new(kind, column, row, modifiers).with_pixel_offset(x, y)
+        }
+        None => MouseEvent::new(kind, cx, cy, modifiers),
+    };
+    Ok(Some(InternalEvent::Event(Event::Mouse(event))))
 }
 
 /// Cb is the byte of a mouse input that contains the button being used, the key modifiers being
@@ -964,34 +969,34 @@ mod tests {
         // parse_csi_rxvt_mouse
         assert_eq!(
             parse_event(b"\x1B[32;30;40;M", false).unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 29,
-                row: 39,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                29,
+                39,
+                KeyModifiers::empty()
+            ))))
         );
 
         // parse_csi_normal_mouse
         assert_eq!(
             parse_event(b"\x1B[M0\x60\x70", false).unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 63,
-                row: 79,
-                modifiers: KeyModifiers::CONTROL,
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                63,
+                79,
+                KeyModifiers::CONTROL
+            ))))
         );
 
         // parse_csi_sgr_mouse
         assert_eq!(
             parse_event(b"\x1B[<0;20;10;M", false).unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                19,
+                9,
+                KeyModifiers::empty()
+            ))))
         );
 
         // parse_utf8_char
@@ -1090,12 +1095,12 @@ mod tests {
     fn test_parse_csi_rxvt_mouse() {
         assert_eq!(
             parse_csi_rxvt_mouse(b"\x1B[32;30;40;M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 29,
-                row: 39,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                29,
+                39,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1103,12 +1108,12 @@ mod tests {
     fn test_parse_csi_normal_mouse() {
         assert_eq!(
             parse_csi_normal_mouse(b"\x1B[M0\x60\x70").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 63,
-                row: 79,
-                modifiers: KeyModifiers::CONTROL,
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                63,
+                79,
+                KeyModifiers::CONTROL
+            ))))
         );
     }
 
@@ -1120,12 +1125,12 @@ mod tests {
     fn test_parse_csi_normal_mouse_zero_coords_clamp() {
         assert_eq!(
             parse_csi_normal_mouse(b"\x1B[M\x20\x20\x20").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 0,
-                row: 0,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                0,
+                0,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1136,12 +1141,12 @@ mod tests {
     fn test_parse_csi_normal_mouse_one_is_zero_indexed() {
         assert_eq!(
             parse_csi_normal_mouse(b"\x1B[M\x20\x21\x22").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 0,
-                row: 1,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                0,
+                1,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1154,12 +1159,12 @@ mod tests {
     fn test_parse_csi_normal_mouse_sub_protocol_bytes_clamp() {
         assert_eq!(
             parse_csi_normal_mouse(b"\x1B[M\x20\x10\x05").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 0,
-                row: 0,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                0,
+                0,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1167,39 +1172,39 @@ mod tests {
     fn test_parse_csi_sgr_mouse() {
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;20;10;M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                19,
+                9,
+                KeyModifiers::empty()
+            ))))
         );
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;20;10M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                19,
+                9,
+                KeyModifiers::empty()
+            ))))
         );
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;20;10;m").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Up(MouseButton::Left),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Up(MouseButton::Left),
+                19,
+                9,
+                KeyModifiers::empty()
+            ))))
         );
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;20;10m").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Up(MouseButton::Left),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Up(MouseButton::Left),
+                19,
+                9,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1210,12 +1215,12 @@ mod tests {
     fn test_parse_csi_sgr_mouse_zero_coords_clamp() {
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;0;0M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 0,
-                row: 0,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                0,
+                0,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1225,12 +1230,12 @@ mod tests {
     fn test_parse_csi_sgr_mouse_one_is_zero_indexed() {
         assert_eq!(
             parse_csi_sgr_mouse(b"\x1B[<0;1;2M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: 0,
-                row: 1,
-                modifiers: KeyModifiers::empty(),
-            })))
+            Some(InternalEvent::Event(Event::Mouse(MouseEvent::new(
+                MouseEventKind::Down(MouseButton::Left),
+                0,
+                1,
+                KeyModifiers::empty()
+            ))))
         );
     }
 
@@ -1569,5 +1574,56 @@ mod tests {
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
+    }
+
+    #[test]
+    fn test_parse_csi_sgr_mouse_pixels() {
+        use MouseButton::Left;
+        use MouseEventKind::{Down, Moved, Up};
+
+        // 80x24 cells of 10x20 pixels; reports are 1-based.
+        const PIXELS: Option<(u16, u16, u16, u16)> = Some((80, 24, 800, 480));
+        let at = |kind, column, row| MouseEvent::new(kind, column, row, KeyModifiers::empty());
+        for (input, window, expected) in [
+            (&b"\x1B[<0;26;46M"[..], None, at(Down(Left), 25, 45)),
+            (
+                b"\x1B[<0;26;46M",
+                PIXELS,
+                at(Down(Left), 2, 2).with_pixel_offset(5, 5),
+            ),
+            (
+                b"\x1B[<0;26;46m",
+                PIXELS,
+                at(Up(Left), 2, 2).with_pixel_offset(5, 5),
+            ),
+            (
+                b"\x1B[<35;26;46M",
+                PIXELS,
+                at(Moved, 2, 2).with_pixel_offset(5, 5),
+            ),
+            (
+                b"\x1B[<0;0;0M",
+                PIXELS,
+                at(Down(Left), 0, 0).with_pixel_offset(0, 0),
+            ),
+            (
+                b"\x1B[<0;65535;65535M",
+                PIXELS,
+                at(Down(Left), 79, 23).with_pixel_offset(9, 19),
+            ),
+            // Without a pixel size the report is read as cells.
+            (
+                b"\x1B[<0;26;46M",
+                Some((80, 24, 0, 0)),
+                at(Down(Left), 25, 45),
+            ),
+        ] {
+            assert_eq!(
+                parse_csi_sgr_mouse_in(input, window).unwrap(),
+                Some(InternalEvent::Event(Event::Mouse(expected))),
+                "{}",
+                input.escape_ascii()
+            );
+        }
     }
 }

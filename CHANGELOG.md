@@ -26,6 +26,10 @@
 
 ## Added ⭐
 
+- Add `MouseEvent::pixel_offset`, the pointer's position inside its cell in pixels, and
+  `MouseEvent::with_pixel_offset`.
+- Add `EnablePixelMouse`/`DisablePixelMouse` (mode 1016), which fill in
+  `MouseEvent::pixel_offset`. `column` and `row` stay cells.
 - Add `KeyEvent::with_kind`, `KeyEvent::with_state` and `MouseEvent::new` so key and mouse
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
