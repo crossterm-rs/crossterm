@@ -258,6 +258,9 @@ fn parse_key_event_record(key_event: &KeyEventRecord) -> Option<WindowsKeyEvent>
                     // Ctrl+letter is reported by its letter, so shortcuts work on any layout.
                     get_ctrl_letter(key_event)
                         .or_else(|| get_char_for_key(key_event))
+                        .or_else(|| {
+                            ctrl_space_fallback(key_event.virtual_key_code, utf16, modifiers)
+                        })
                         .map(KeyCode::Char)
                 }
                 surrogate @ 0xD800..=0xDFFF => {
@@ -317,6 +320,22 @@ fn get_ctrl_letter(key_event: &KeyEventRecord) -> Option<char> {
     } else {
         Some(letter)
     }
+}
+
+/// The virtual key that ConPTY reports for NUL (Ctrl+Space) on some keyboard layouts.
+///
+/// ConPTY looks up the key for NUL with `VkKeyScanW(0)`, so the result depends on the layout. 0x40
+/// is an unassigned virtual key, so `ToUnicodeEx` cannot translate it.
+const VK_NUL_CONPTY: u16 = 0x40;
+
+/// Maps a NUL key record from ConPTY to `' '`, as the Unix parser does for a NUL byte.
+fn ctrl_space_fallback(
+    virtual_key_code: u16,
+    u_char: u16,
+    modifiers: KeyModifiers,
+) -> Option<char> {
+    (virtual_key_code == VK_NUL_CONPTY && u_char == 0 && modifiers.contains(KeyModifiers::CONTROL))
+        .then_some(' ')
 }
 
 // The 'y' position of a mouse event or resize event is not relative to the window but absolute to
@@ -480,6 +499,23 @@ mod tests {
         let state = LEFT_CTRL_PRESSED | RIGHT_ALT_PRESSED;
         let event = handle_key_event(key_record_with_state(0, 0x03, true, state), &mut None);
         assert_eq!(event, None);
+    }
+
+    #[test]
+    fn ctrl_space_without_char_maps_to_space() {
+        let ctrl = KeyModifiers::CONTROL;
+        assert_eq!(ctrl_space_fallback(0x40, 0, ctrl), Some(' '));
+        assert_eq!(ctrl_space_fallback(0x40, 0, KeyModifiers::NONE), None);
+        assert_eq!(ctrl_space_fallback(0x20, 0, ctrl), None);
+        assert_eq!(ctrl_space_fallback(0x41, 0, ctrl), None);
+        assert_eq!(ctrl_space_fallback(0x40, 1, ctrl), None);
+    }
+
+    #[test]
+    fn conpty_nul_key_record_parses_as_ctrl_space() {
+        let record = key_record_with_state(0x40, 0, true, LEFT_CTRL_PRESSED);
+        let press = Event::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
+        assert_eq!(handle_key_event(record, &mut None), Some(press));
     }
 
     fn key_record(virtual_key_code: i32, unit: u16, key_down: bool) -> KeyEventRecord {
