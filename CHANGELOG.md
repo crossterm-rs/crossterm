@@ -54,6 +54,10 @@
   instead of being applied to the background.
 - Fix emoji and other characters outside the Basic Multilingual Plane being dropped
   on Windows when pasted into Windows Terminal or inserted from the emoji panel (#1072).
+- Fix characters entered as Windows Alt codes being reported as key releases. The console
+  delivers the character on the Alt key release, and it also uses Alt codes for pasted characters
+  that the keyboard layout cannot type, so code that handles only key presses dropped them. They
+  are now key presses.
 
 # Version 0.29
 
