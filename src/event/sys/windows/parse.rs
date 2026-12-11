@@ -376,3 +376,52 @@ fn parse_mouse_event_record(
         modifiers,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use crossterm_winapi::InputRecord;
+    use winapi::um::wincon::{INPUT_RECORD, KEY_EVENT};
+
+    use super::*;
+
+    fn key_record(virtual_key_code: i32, unit: u16, key_down: bool) -> KeyEventRecord {
+        // `ControlKeyState` has no public constructor, so convert a zeroed record instead.
+        // SAFETY: `INPUT_RECORD` contains only integers and unions of integer records.
+        let mut record: INPUT_RECORD = unsafe { std::mem::zeroed() };
+        record.EventType = KEY_EVENT;
+        let InputRecord::KeyEvent(key) = InputRecord::from(record) else {
+            panic!("expected a key input record");
+        };
+        KeyEventRecord {
+            virtual_key_code: virtual_key_code as u16,
+            u_char: unit,
+            key_down,
+            repeat_count: 1,
+            ..key
+        }
+    }
+
+    #[test]
+    fn pairs_pasted_surrogates_across_key_releases() {
+        let mut buffer = None;
+        for ch in ['𠀀', '😀', '🔵'] {
+            let mut units = [0; 2];
+            ch.encode_utf16(&mut units);
+            let [high, low] = units;
+            let records = [(high, true), (high, false), (low, true), (low, false)];
+            let events = records
+                .map(|(unit, down)| handle_key_event(key_record(0, unit, down), &mut buffer));
+            let press = Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            assert_eq!(events, [None, None, Some(press), None]);
+        }
+    }
+
+    #[test]
+    fn pairs_alt_code_surrogates_on_key_release() {
+        let mut buffer = None;
+        let events = [0xD83D, 0xDD35]
+            .map(|unit| handle_key_event(key_record(VK_MENU, unit, false), &mut buffer));
+        let press = Event::Key(KeyEvent::new(KeyCode::Char('🔵'), KeyModifiers::NONE));
+        assert_eq!(events, [None, Some(press)]);
+    }
+}
