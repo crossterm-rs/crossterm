@@ -232,6 +232,9 @@ fn parse_key_event_record(key_event: &KeyEventRecord) -> Option<WindowsKeyEvent>
         VK_SHIFT | VK_CONTROL | VK_MENU => None,
         VK_BACK => Some(KeyCode::Backspace),
         VK_ESCAPE => Some(KeyCode::Esc),
+        // ConPTY passes on terminal replies and unrecognized escape sequences one character at a
+        // time, without a virtual key.
+        0 if key_event.u_char == 0x1b => Some(KeyCode::Esc),
         VK_RETURN => Some(KeyCode::Enter),
         VK_F1..=VK_F24 => Some(KeyCode::F((key_event.virtual_key_code - 111) as u8)),
         VK_LEFT => Some(KeyCode::Left),
@@ -516,6 +519,20 @@ mod tests {
         let record = key_record_with_state(0x40, 0, true, LEFT_CTRL_PRESSED);
         let press = Event::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
         assert_eq!(handle_key_event(record, &mut None), Some(press));
+    }
+
+    #[test]
+    fn escape_sequence_without_virtual_keys_keeps_its_escape() {
+        let codes = "\x1b[13;2u".encode_utf16().map(|unit| {
+            match handle_key_event(key_record(0, unit, true), &mut None) {
+                Some(Event::Key(event)) => event.code,
+                event => panic!("expected a key event, got {event:?}"),
+            }
+        });
+        let expected = [KeyCode::Esc]
+            .into_iter()
+            .chain("[13;2u".chars().map(KeyCode::Char));
+        assert!(codes.eq(expected));
     }
 
     fn key_record(virtual_key_code: i32, unit: u16, key_down: bool) -> KeyEventRecord {

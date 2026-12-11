@@ -63,6 +63,8 @@
   Ctrl+letter events now also ignore Caps Lock, as they do on Unix.
 - Report Ctrl+Space on Windows when ConPTY delivers it as a NUL key record with virtual key `0x40`,
   as it does on some keyboard layouts.
+- Fix Escape being dropped on Windows when it starts a terminal reply or an escape sequence that
+  ConPTY passes through, such as `ESC[13;2u`. It is now reported as `KeyCode::Esc`.
 
 # Version 0.29
 
