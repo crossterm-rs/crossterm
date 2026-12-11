@@ -52,6 +52,8 @@
 - Fix `Colors::from(Colored::UnderlineColor(_))` setting the background
   color. `Colors` has no underline field, so the color is now dropped
   instead of being applied to the background.
+- Fix emoji and other characters outside the Basic Multilingual Plane being dropped
+  on Windows when pasted into Windows Terminal or inserted from the emoji panel (#1072).
 
 # Version 0.29
 
