@@ -94,32 +94,32 @@ impl EventSource for UnixInternalEventSource {
             for token in self.events.iter().map(|x| x.token()) {
                 match token {
                     TTY_TOKEN => {
-                        loop {
-                            match self.tty_fd.read(&mut self.tty_buffer) {
-                                Ok(read_count) => {
-                                    if read_count > 0 {
-                                        self.parser.advance(
-                                            &self.tty_buffer[..read_count],
-                                            read_count == TTY_BUFFER_SIZE,
-                                        );
-                                    }
+                        // Read only once per readiness notification. The tty
+                        // fd is blocking, so looping until `WouldBlock`
+                        // would block inside `read` when the bytes form an
+                        // incomplete escape sequence, ignoring the poll
+                        // timeout and SIGWINCH. Poll is level-triggered, so
+                        // any remaining input is reported again right away.
+                        match self.tty_fd.read(&mut self.tty_buffer) {
+                            Ok(read_count) => {
+                                if read_count > 0 {
+                                    self.parser.advance(
+                                        &self.tty_buffer[..read_count],
+                                        read_count == TTY_BUFFER_SIZE,
+                                    );
                                 }
-                                Err(e) => {
-                                    // No more data to read at the moment. We will receive another
-                                    // event
-                                    if e.kind() == io::ErrorKind::WouldBlock {
-                                        break;
-                                    }
-                                    // once more data is available to read.
-                                    else if e.kind() == io::ErrorKind::Interrupted {
-                                        continue;
-                                    }
-                                }
-                            };
-
-                            if let Some(event) = self.parser.next() {
-                                return Ok(Some(event));
                             }
+                            Err(e) => {
+                                if e.kind() == io::ErrorKind::Interrupted {
+                                    continue;
+                                } else if e.kind() != io::ErrorKind::WouldBlock {
+                                    return Err(e);
+                                }
+                            }
+                        }
+
+                        if let Some(event) = self.parser.next() {
+                            return Ok(Some(event));
                         }
                     }
                     SIGNAL_TOKEN => {
@@ -222,5 +222,38 @@ impl Iterator for Parser {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.internal_events.pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::Write,
+        os::unix::net::UnixStream,
+        time::{Duration, Instant},
+    };
+
+    use super::*;
+
+    #[test]
+    fn try_read_times_out_on_incomplete_escape_sequence() {
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        let mut source =
+            UnixInternalEventSource::from_file_descriptor(FileDesc::Owned(reader.into())).unwrap();
+
+        // Start of an escape sequence with nothing after it: no event can
+        // be parsed yet, so `try_read` must return at the timeout instead
+        // of blocking in `read` for the rest of the sequence.
+        writer.write_all(b"\x1b[").unwrap();
+
+        let start = Instant::now();
+        let event = source.try_read(Some(Duration::from_millis(200))).unwrap();
+        assert!(event.is_none());
+        assert!(start.elapsed() < Duration::from_secs(2));
+
+        // Completing the sequence still delivers the event.
+        writer.write_all(b"A").unwrap();
+        let event = source.try_read(Some(Duration::from_secs(2))).unwrap();
+        assert!(matches!(event, Some(InternalEvent::Event(Event::Key(_)))));
     }
 }

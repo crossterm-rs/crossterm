@@ -138,22 +138,22 @@ impl EventSource for UnixInternalEventSource {
                 Ok(_) => (),
             };
             if fds[0].revents & POLLIN != 0 {
-                loop {
-                    let read_count = read_complete(&self.tty, &mut self.tty_buffer)?;
-                    if read_count > 0 {
-                        self.parser.advance(
-                            &self.tty_buffer[..read_count],
-                            read_count == TTY_BUFFER_SIZE,
-                        );
-                    }
+                // Read only once per readiness notification. The tty fd is
+                // blocking, so looping until `WouldBlock` would block
+                // inside `read` when the bytes form an incomplete escape
+                // sequence, ignoring the poll timeout and SIGWINCH. Poll
+                // is level-triggered, so any remaining input is reported
+                // again right away.
+                let read_count = read_complete(&self.tty, &mut self.tty_buffer)?;
+                if read_count > 0 {
+                    self.parser.advance(
+                        &self.tty_buffer[..read_count],
+                        read_count == TTY_BUFFER_SIZE,
+                    );
+                }
 
-                    if let Some(event) = self.parser.next() {
-                        return Ok(Some(event));
-                    }
-
-                    if read_count == 0 {
-                        break;
-                    }
+                if let Some(event) = self.parser.next() {
+                    return Ok(Some(event));
                 }
             }
             if fds[1].revents & POLLIN != 0 {
@@ -255,5 +255,37 @@ impl Iterator for Parser {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.internal_events.pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::Write,
+        time::{Duration, Instant},
+    };
+
+    use super::*;
+
+    #[test]
+    fn try_read_times_out_on_incomplete_escape_sequence() {
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        let mut source =
+            UnixInternalEventSource::from_file_descriptor(FileDesc::Owned(reader.into())).unwrap();
+
+        // Start of an escape sequence with nothing after it: no event can
+        // be parsed yet, so `try_read` must return at the timeout instead
+        // of blocking in `read` for the rest of the sequence.
+        writer.write_all(b"\x1b[").unwrap();
+
+        let start = Instant::now();
+        let event = source.try_read(Some(Duration::from_millis(200))).unwrap();
+        assert!(event.is_none());
+        assert!(start.elapsed() < Duration::from_secs(2));
+
+        // Completing the sequence still delivers the event.
+        writer.write_all(b"A").unwrap();
+        let event = source.try_read(Some(Duration::from_secs(2))).unwrap();
+        assert!(matches!(event, Some(InternalEvent::Event(Event::Key(_)))));
     }
 }
