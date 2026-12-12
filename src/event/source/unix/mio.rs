@@ -94,32 +94,48 @@ impl EventSource for UnixInternalEventSource {
             for token in self.events.iter().map(|x| x.token()) {
                 match token {
                     TTY_TOKEN => {
+                        // Drain the tty **before** returning the first event.
+                        //
+                        // The fd is registered with mio, which is
+                        // edge-triggered: bytes left unread raise no new
+                        // readiness event, so returning after the first 1 KiB
+                        // chunk left the rest of a long paste (and every key
+                        // pressed after it) unread until something else wrote
+                        // to the terminal (crossterm-rs/crossterm#1142).
+                        //
+                        // A plain "read until WouldBlock" loop is not enough:
+                        // the tty this reads (stdin or /dev/tty) is blocking,
+                        // so the second read waits for input that is not
+                        // coming.  Ask the kernel how much is queued and read
+                        // exactly that much instead.
+                        let mut first = true;
                         loop {
-                            match self.tty_fd.read(&mut self.tty_buffer) {
-                                Ok(read_count) => {
-                                    if read_count > 0 {
-                                        self.parser.advance(
-                                            &self.tty_buffer[..read_count],
-                                            read_count == TTY_BUFFER_SIZE,
-                                        );
-                                    }
-                                }
-                                Err(e) => {
-                                    // No more data to read at the moment. We will receive another
-                                    // event
-                                    if e.kind() == io::ErrorKind::WouldBlock {
-                                        break;
-                                    }
-                                    // once more data is available to read.
-                                    else if e.kind() == io::ErrorKind::Interrupted {
-                                        continue;
-                                    }
+                            let want = if first {
+                                TTY_BUFFER_SIZE
+                            } else {
+                                match pending_input_bytes(self.tty_fd.raw_fd()) {
+                                    Some(pending) => pending.min(TTY_BUFFER_SIZE),
+                                    None => break,
                                 }
                             };
-
-                            if let Some(event) = self.parser.next() {
-                                return Ok(Some(event));
+                            first = false;
+                            match self.tty_fd.read(&mut self.tty_buffer[..want]) {
+                                Ok(0) => break,
+                                Ok(read_count) => self.parser.advance(
+                                    &self.tty_buffer[..read_count],
+                                    read_count == TTY_BUFFER_SIZE,
+                                ),
+                                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                                // A persistent error (EIO once the tty is closed) used
+                                // to fall through and read again, spinning at 100 % CPU;
+                                // stop draining instead.  The event the parser already
+                                // holds is still returned below.
+                                Err(_) => break,
                             }
+                        }
+
+                        if let Some(event) = self.parser.next() {
+                            return Ok(Some(event));
                         }
                     }
                     SIGNAL_TOKEN => {
@@ -222,5 +238,20 @@ impl Iterator for Parser {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.internal_events.pop_front()
+    }
+}
+
+/// Bytes queued on the terminal input, without blocking.
+///
+/// The tty fd is blocking, so a read loop cannot stop on `WouldBlock`; the
+/// kernel's pending count (`FIONREAD`) is what says "drain me, then stop".
+fn pending_input_bytes(fd: std::os::fd::RawFd) -> Option<usize> {
+    use std::os::fd::{AsFd, BorrowedFd};
+
+    // SAFETY: the caller passes a live file descriptor for the life of the call.
+    let borrowed: BorrowedFd<'_> = unsafe { BorrowedFd::borrow_raw(fd) };
+    match rustix::io::ioctl_fionread(borrowed.as_fd()) {
+        Ok(count) if count > 0 => Some(count as usize),
+        _ => None,
     }
 }
