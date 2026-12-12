@@ -1,0 +1,102 @@
+name: Advisories
+
+# Advisories and yanks can break the locked dependencies without any change to this repository.
+# Check daily and keep one tracking issue in sync with the result, so that the problem shows up
+# before it fails an unrelated pull request. Lockfile changes on master also run the check, which
+# closes the issue as soon as a fix lands.
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  push:
+    branches:
+      - master
+    paths:
+      - .github/workflows/advisories.yml
+      - Cargo.lock
+      - Cargo.toml
+      - deny.toml
+  workflow_dispatch:
+
+permissions: {}
+
+# Avoid overlapping runs racing to update the tracking issue.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  advisories:
+    name: advisories
+    if: ${{ github.repository == 'crossterm-rs/crossterm' && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write # open, update and close the tracking issue
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: cargo-deny
+          fallback: none
+
+      # Licenses and sources only change with a commit, so CI already covers them.
+      - name: Check advisories and yanked crates
+        id: deny
+        run: |
+          if cargo deny --locked --color never check advisories > "$RUNNER_TEMP/deny.txt" 2>&1; then
+            result=success
+          elif grep -q 'advisories FAILED' "$RUNNER_TEMP/deny.txt"; then
+            result=failure
+          else
+            # A network or tool error says nothing about the dependencies, so don't open an issue.
+            result=error
+          fi
+          cat "$RUNNER_TEMP/deny.txt"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          [ "$result" != error ]
+
+      # Repeat failures edit the issue instead of commenting, so that an ongoing failure doesn't
+      # notify everyone watching the repository each day.
+      - name: Sync the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ steps.deny.outputs.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: Dependency advisory check failed
+        run: |
+          number=$(gh issue list --state open --label dependencies --limit 100 \
+            --json number,title --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
+          if [ "$RESULT" = "success" ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "Passing again: $RUN_URL"
+            fi
+            exit 0
+          fi
+
+          # Advisories contain ``` blocks, so fence with ~~~~. Stay under GitHub's body size limit.
+          {
+            echo "\`cargo deny check advisories\` fails on master. Latest failed run: $RUN_URL"
+            echo
+            echo "Update the affected crates in Cargo.lock. This issue closes once the check passes."
+            echo
+            echo '~~~~text'
+            head -c 50000 "$RUNNER_TEMP/deny.txt"
+            echo
+            echo '~~~~'
+          } > "$RUNNER_TEMP/body.md"
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "$TITLE" --label dependencies --body-file "$RUNNER_TEMP/body.md"
+          fi
+
+      - name: Fail the run
+        if: ${{ steps.deny.outputs.result == 'failure' }}
+        run: exit 1

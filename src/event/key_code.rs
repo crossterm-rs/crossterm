@@ -431,109 +431,123 @@ impl Display for KeyCode {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
     use KeyCode::*;
     use MediaKeyCode::*;
     use ModifierKeyCode::*;
 
-    #[test]
-    fn keycode_display() {
-        #[cfg(target_os = "macos")]
-        {
-            assert_eq!(format!("{Backspace}"), "Delete");
-            assert_eq!(format!("{Delete}"), "Fwd Del");
-            assert_eq!(format!("{Enter}"), "Return");
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            assert_eq!(format!("{}", Backspace), "Backspace");
-            assert_eq!(format!("{}", Delete), "Del");
-            assert_eq!(format!("{}", Enter), "Enter");
-        }
-        assert_eq!(format!("{Left}"), "Left");
-        assert_eq!(format!("{Right}"), "Right");
-        assert_eq!(format!("{Up}"), "Up");
-        assert_eq!(format!("{Down}"), "Down");
-        assert_eq!(format!("{Home}"), "Home");
-        assert_eq!(format!("{End}"), "End");
-        assert_eq!(format!("{PageUp}"), "Page Up");
-        assert_eq!(format!("{PageDown}"), "Page Down");
-        assert_eq!(format!("{Tab}"), "Tab");
-        assert_eq!(format!("{BackTab}"), "Back Tab");
-        assert_eq!(format!("{Insert}"), "Insert");
-        assert_eq!(format!("{}", F(1)), "F1");
-        assert_eq!(format!("{}", Char('a')), "a");
-        assert_eq!(format!("{Null}"), "Null");
-        assert_eq!(format!("{Esc}"), "Esc");
-        assert_eq!(format!("{CapsLock}"), "Caps Lock");
-        assert_eq!(format!("{ScrollLock}"), "Scroll Lock");
-        assert_eq!(format!("{NumLock}"), "Num Lock");
-        assert_eq!(format!("{PrintScreen}"), "Print Screen");
-        assert_eq!(format!("{}", KeyCode::Pause), "Pause");
-        assert_eq!(format!("{Menu}"), "Menu");
-        assert_eq!(format!("{KeypadBegin}"), "Begin");
-    }
-
-    #[test]
-    fn media_keycode_display() {
-        assert_eq!(format!("{}", Media(Play)), "Play");
-        assert_eq!(format!("{}", Media(MediaKeyCode::Pause)), "Pause");
-        assert_eq!(format!("{}", Media(PlayPause)), "Play/Pause");
-        assert_eq!(format!("{}", Media(Reverse)), "Reverse");
-        assert_eq!(format!("{}", Media(Stop)), "Stop");
-        assert_eq!(format!("{}", Media(FastForward)), "Fast Forward");
-        assert_eq!(format!("{}", Media(Rewind)), "Rewind");
-        assert_eq!(format!("{}", Media(TrackNext)), "Next Track");
-        assert_eq!(format!("{}", Media(TrackPrevious)), "Previous Track");
-        assert_eq!(format!("{}", Media(Record)), "Record");
-        assert_eq!(format!("{}", Media(LowerVolume)), "Lower Volume");
-        assert_eq!(format!("{}", Media(RaiseVolume)), "Raise Volume");
-        assert_eq!(format!("{}", Media(MuteVolume)), "Mute Volume");
-    }
-
-    #[test]
-    fn modifier_keycode_display() {
-        assert_eq!(format!("{}", Modifier(LeftShift)), "Left Shift");
-        assert_eq!(format!("{}", Modifier(LeftHyper)), "Left Hyper");
-        assert_eq!(format!("{}", Modifier(LeftMeta)), "Left Meta");
-        assert_eq!(format!("{}", Modifier(RightShift)), "Right Shift");
-        assert_eq!(format!("{}", Modifier(RightHyper)), "Right Hyper");
-        assert_eq!(format!("{}", Modifier(RightMeta)), "Right Meta");
-        assert_eq!(format!("{}", Modifier(IsoLevel3Shift)), "Iso Level 3 Shift");
-        assert_eq!(format!("{}", Modifier(IsoLevel5Shift)), "Iso Level 5 Shift");
+    #[rstest]
+    #[case(Left, "Left")]
+    #[case(Right, "Right")]
+    #[case(Up, "Up")]
+    #[case(Down, "Down")]
+    #[case(Home, "Home")]
+    #[case(End, "End")]
+    #[case(PageUp, "Page Up")]
+    #[case(PageDown, "Page Down")]
+    #[case(Tab, "Tab")]
+    #[case(BackTab, "Back Tab")]
+    #[case(Insert, "Insert")]
+    #[case(F(1), "F1")]
+    #[case(Char('a'), "a")]
+    #[case(Null, "Null")]
+    #[case(Esc, "Esc")]
+    #[case(CapsLock, "Caps Lock")]
+    #[case(ScrollLock, "Scroll Lock")]
+    #[case(NumLock, "Num Lock")]
+    #[case(PrintScreen, "Print Screen")]
+    #[case(KeyCode::Pause, "Pause")]
+    #[case(Menu, "Menu")]
+    #[case(KeypadBegin, "Begin")]
+    fn keycode_display(#[case] key: KeyCode, #[case] expected: &str) {
+        assert_eq!(key.to_string(), expected);
     }
 
     #[cfg(target_os = "macos")]
-    #[test]
-    fn modifier_keycode_display_macos() {
-        assert_eq!(format!("{}", Modifier(LeftControl)), "Left Control");
-        assert_eq!(format!("{}", Modifier(LeftAlt)), "Left Option");
-        assert_eq!(format!("{}", Modifier(LeftSuper)), "Left Command");
-        assert_eq!(format!("{}", Modifier(RightControl)), "Right Control");
-        assert_eq!(format!("{}", Modifier(RightAlt)), "Right Option");
-        assert_eq!(format!("{}", Modifier(RightSuper)), "Right Command");
+    #[rstest]
+    #[case(Backspace, "Delete")]
+    #[case(Delete, "Fwd Del")]
+    #[case(Enter, "Return")]
+    fn keycode_display_macos(#[case] key: KeyCode, #[case] expected: &str) {
+        assert_eq!(key.to_string(), expected);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[rstest]
+    #[case(Backspace, "Backspace")]
+    #[case(Delete, "Del")]
+    #[case(Enter, "Enter")]
+    fn keycode_display_other(#[case] key: KeyCode, #[case] expected: &str) {
+        assert_eq!(key.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case(Media(Play), "Play")]
+    #[case(Media(MediaKeyCode::Pause), "Pause")]
+    #[case(Media(PlayPause), "Play/Pause")]
+    #[case(Media(Reverse), "Reverse")]
+    #[case(Media(Stop), "Stop")]
+    #[case(Media(FastForward), "Fast Forward")]
+    #[case(Media(Rewind), "Rewind")]
+    #[case(Media(TrackNext), "Next Track")]
+    #[case(Media(TrackPrevious), "Previous Track")]
+    #[case(Media(Record), "Record")]
+    #[case(Media(LowerVolume), "Lower Volume")]
+    #[case(Media(RaiseVolume), "Raise Volume")]
+    #[case(Media(MuteVolume), "Mute Volume")]
+    fn media_keycode_display(#[case] key: KeyCode, #[case] expected: &str) {
+        assert_eq!(key.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case(Modifier(LeftShift), "Left Shift")]
+    #[case(Modifier(LeftHyper), "Left Hyper")]
+    #[case(Modifier(LeftMeta), "Left Meta")]
+    #[case(Modifier(RightShift), "Right Shift")]
+    #[case(Modifier(RightHyper), "Right Hyper")]
+    #[case(Modifier(RightMeta), "Right Meta")]
+    #[case(Modifier(IsoLevel3Shift), "Iso Level 3 Shift")]
+    #[case(Modifier(IsoLevel5Shift), "Iso Level 5 Shift")]
+    fn modifier_keycode_display(#[case] key: KeyCode, #[case] expected: &str) {
+        assert_eq!(key.to_string(), expected);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[rstest]
+    #[case(Modifier(LeftControl), "Left Control")]
+    #[case(Modifier(LeftAlt), "Left Option")]
+    #[case(Modifier(LeftSuper), "Left Command")]
+    #[case(Modifier(RightControl), "Right Control")]
+    #[case(Modifier(RightAlt), "Right Option")]
+    #[case(Modifier(RightSuper), "Right Command")]
+    fn modifier_keycode_display_macos(#[case] key: KeyCode, #[case] expected: &str) {
+        assert_eq!(key.to_string(), expected);
     }
 
     #[cfg(target_os = "windows")]
-    #[test]
-    fn modifier_keycode_display_windows() {
-        assert_eq!(format!("{}", Modifier(LeftControl)), "Left Ctrl");
-        assert_eq!(format!("{}", Modifier(LeftAlt)), "Left Alt");
-        assert_eq!(format!("{}", Modifier(LeftSuper)), "Left Windows");
-        assert_eq!(format!("{}", Modifier(RightControl)), "Right Ctrl");
-        assert_eq!(format!("{}", Modifier(RightAlt)), "Right Alt");
-        assert_eq!(format!("{}", Modifier(RightSuper)), "Right Windows");
+    #[rstest]
+    #[case(Modifier(LeftControl), "Left Ctrl")]
+    #[case(Modifier(LeftAlt), "Left Alt")]
+    #[case(Modifier(LeftSuper), "Left Windows")]
+    #[case(Modifier(RightControl), "Right Ctrl")]
+    #[case(Modifier(RightAlt), "Right Alt")]
+    #[case(Modifier(RightSuper), "Right Windows")]
+    fn modifier_keycode_display_windows(#[case] key: KeyCode, #[case] expected: &str) {
+        assert_eq!(key.to_string(), expected);
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    #[test]
-    fn modifier_keycode_display_other() {
-        assert_eq!(format!("{}", Modifier(LeftControl)), "Left Ctrl");
-        assert_eq!(format!("{}", Modifier(LeftAlt)), "Left Alt");
-        assert_eq!(format!("{}", Modifier(LeftSuper)), "Left Super");
-        assert_eq!(format!("{}", Modifier(RightControl)), "Right Ctrl");
-        assert_eq!(format!("{}", Modifier(RightAlt)), "Right Alt");
-        assert_eq!(format!("{}", Modifier(RightSuper)), "Right Super");
+    #[rstest]
+    #[case(Modifier(LeftControl), "Left Ctrl")]
+    #[case(Modifier(LeftAlt), "Left Alt")]
+    #[case(Modifier(LeftSuper), "Left Super")]
+    #[case(Modifier(RightControl), "Right Ctrl")]
+    #[case(Modifier(RightAlt), "Right Alt")]
+    #[case(Modifier(RightSuper), "Right Super")]
+    fn modifier_keycode_display_other(#[case] key: KeyCode, #[case] expected: &str) {
+        assert_eq!(key.to_string(), expected);
     }
 
     #[test]

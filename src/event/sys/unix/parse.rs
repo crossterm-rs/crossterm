@@ -886,6 +886,8 @@ pub(crate) fn parse_utf8_char(buffer: &[u8]) -> io::Result<Option<char>> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use crate::event::{KeyEventState, KeyModifiers, MouseButton, MouseEvent};
 
     use super::*;
@@ -1295,48 +1297,27 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_utf8() {
-        // https://www.php.net/manual/en/reference.pcre.pattern.modifiers.php#54805
+    // https://www.php.net/manual/en/reference.pcre.pattern.modifiers.php#54805
+    #[rstest]
+    #[case::ascii(b"a", 'a')]
+    #[case::two_octets(&[0xC3, 0xB1], 'ñ')]
+    #[case::three_octets(&[0xE2, 0x81, 0xA1], '\u{2061}')]
+    #[case::four_octets(&[0xF0, 0x90, 0x8C, 0xBC], '𐌼')]
+    fn test_utf8(#[case] bytes: &[u8], #[case] expected: char) {
+        assert_eq!(parse_utf8_char(bytes).unwrap(), Some(expected));
+    }
 
-        // 'Valid ASCII' => "a",
-        assert_eq!(parse_utf8_char(b"a").unwrap(), Some('a'),);
-
-        // 'Valid 2 Octet Sequence' => "\xc3\xb1",
-        assert_eq!(parse_utf8_char(&[0xC3, 0xB1]).unwrap(), Some('ñ'),);
-
-        // 'Invalid 2 Octet Sequence' => "\xc3\x28",
-        assert!(parse_utf8_char(&[0xC3, 0x28]).is_err());
-
-        // 'Invalid Sequence Identifier' => "\xa0\xa1",
-        assert!(parse_utf8_char(&[0xA0, 0xA1]).is_err());
-
-        // 'Valid 3 Octet Sequence' => "\xe2\x82\xa1",
-        assert_eq!(
-            parse_utf8_char(&[0xE2, 0x81, 0xA1]).unwrap(),
-            Some('\u{2061}'),
-        );
-
-        // 'Invalid 3 Octet Sequence (in 2nd Octet)' => "\xe2\x28\xa1",
-        assert!(parse_utf8_char(&[0xE2, 0x28, 0xA1]).is_err());
-
-        // 'Invalid 3 Octet Sequence (in 3rd Octet)' => "\xe2\x82\x28",
-        assert!(parse_utf8_char(&[0xE2, 0x82, 0x28]).is_err());
-
-        // 'Valid 4 Octet Sequence' => "\xf0\x90\x8c\xbc",
-        assert_eq!(
-            parse_utf8_char(&[0xF0, 0x90, 0x8C, 0xBC]).unwrap(),
-            Some('𐌼'),
-        );
-
-        // 'Invalid 4 Octet Sequence (in 2nd Octet)' => "\xf0\x28\x8c\xbc",
-        assert!(parse_utf8_char(&[0xF0, 0x28, 0x8C, 0xBC]).is_err());
-
-        // 'Invalid 4 Octet Sequence (in 3rd Octet)' => "\xf0\x90\x28\xbc",
-        assert!(parse_utf8_char(&[0xF0, 0x90, 0x28, 0xBC]).is_err());
-
-        // 'Invalid 4 Octet Sequence (in 4th Octet)' => "\xf0\x28\x8c\x28",
-        assert!(parse_utf8_char(&[0xF0, 0x28, 0x8C, 0x28]).is_err());
+    #[rstest]
+    #[case::bad_second_of_two(&[0xC3, 0x28])]
+    #[case::bad_first_octet(&[0xA0, 0xA1])]
+    #[case::bad_second_of_three(&[0xE2, 0x28, 0xA1])]
+    #[case::bad_third_of_three(&[0xE2, 0x82, 0x28])]
+    #[case::bad_second_of_four(&[0xF0, 0x28, 0x8C, 0xBC])]
+    #[case::bad_third_of_four(&[0xF0, 0x90, 0x28, 0xBC])]
+    #[case::bad_second_and_fourth_of_four(&[0xF0, 0x28, 0x8C, 0x28])]
+    #[case::bad_fourth_of_four(&[0xF0, 0x90, 0x8C, 0x28])]
+    fn test_invalid_utf8(#[case] bytes: &[u8]) {
+        assert!(parse_utf8_char(bytes).is_err());
     }
 
     #[test]
@@ -1386,48 +1367,30 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_parse_basic_csi_u_encoded_key_code_special_keys() {
+    #[rstest]
+    #[case(b"\x1B[13u", KeyCode::Enter, KeyModifiers::empty())]
+    #[case(b"\x1B[27u", KeyCode::Esc, KeyModifiers::empty())]
+    #[case(b"\x1B[57358u", KeyCode::CapsLock, KeyModifiers::empty())]
+    #[case(b"\x1B[57376u", KeyCode::F(13), KeyModifiers::empty())]
+    #[case(
+        b"\x1B[57428u",
+        KeyCode::Media(MediaKeyCode::Play),
+        KeyModifiers::empty()
+    )]
+    #[case(
+        b"\x1B[57441u",
+        KeyCode::Modifier(ModifierKeyCode::LeftShift),
+        KeyModifiers::SHIFT
+    )]
+    fn test_parse_basic_csi_u_encoded_key_code_special_keys(
+        #[case] sequence: &[u8],
+        #[case] code: KeyCode,
+        #[case] modifiers: KeyModifiers,
+    ) {
         assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[13u").unwrap(),
+            parse_csi_u_encoded_key_code(sequence).unwrap(),
             Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Enter,
-                KeyModifiers::empty()
-            )))),
-        );
-        assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[27u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Esc,
-                KeyModifiers::empty()
-            )))),
-        );
-        assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[57358u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::CapsLock,
-                KeyModifiers::empty()
-            )))),
-        );
-        assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[57376u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::F(13),
-                KeyModifiers::empty()
-            )))),
-        );
-        assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[57428u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Media(MediaKeyCode::Play),
-                KeyModifiers::empty()
-            )))),
-        );
-        assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[57441u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Modifier(ModifierKeyCode::LeftShift),
-                KeyModifiers::SHIFT,
+                code, modifiers
             )))),
         );
     }
