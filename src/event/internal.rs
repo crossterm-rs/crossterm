@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "wasi"))]
 use crate::event::KeyboardEnhancementFlags;
 use crate::event::{Event, filter::Filter, read::InternalEventReader, timeout::PollTimeout};
 
@@ -70,12 +70,12 @@ pub(crate) enum InternalEvent {
     /// An event.
     Event(Event),
     /// A cursor position (`col`, `row`).
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     CursorPosition(u16, u16),
     /// The progressive keyboard enhancement flags enabled by the terminal.
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     KeyboardEnhancementFlags(KeyboardEnhancementFlags),
     /// Attributes and architectural class of the terminal.
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     PrimaryDeviceAttributes,
 }

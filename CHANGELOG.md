@@ -26,6 +26,9 @@
 
 ## Added ⭐
 
+- Add WASI support (`wasm32-wasip1`, `wasm32-wasip1-threads`). Input is read from stdin and
+  resizes are reported by the host as `CSI 8 ; rows ; cols t`; raw mode is left to the host. See
+  the README's WASI section. The `event-stream` feature is not supported on WASI. (#654)
 - Add `KeyEvent::with_kind`, `KeyEvent::with_state` and `MouseEvent::new` so key and mouse
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
