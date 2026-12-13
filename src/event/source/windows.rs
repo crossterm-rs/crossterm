@@ -19,6 +19,7 @@ use crate::event::{
 pub(crate) struct WindowsEventSource {
     console: Console,
     poll: WinApiPoll,
+    pending_records: std::vec::IntoIter<InputRecord>,
     surrogate_buffer: Option<u16>,
     mouse_buttons_pressed: MouseButtonsPressed,
 }
@@ -34,6 +35,7 @@ impl WindowsEventSource {
             #[cfg(feature = "event-stream")]
             poll: WinApiPoll::new()?,
 
+            pending_records: Default::default(),
             surrogate_buffer: None,
             mouse_buttons_pressed: MouseButtonsPressed::default(),
         })
@@ -45,53 +47,51 @@ impl EventSource for WindowsEventSource {
         let poll_timeout = PollTimeout::new(timeout);
 
         loop {
-            if let Some(event_ready) = self.poll.poll(poll_timeout.leftover())? {
-                let number = self.console.number_of_console_input_events()?;
-                if event_ready && number != 0 {
-                    let event = match self.console.read_single_input_event()? {
-                        InputRecord::KeyEvent(record) => {
-                            handle_key_event(record, &mut self.surrogate_buffer)
-                        }
-                        InputRecord::MouseEvent(record) => {
-                            let mouse_event =
-                                handle_mouse_event(record, &self.mouse_buttons_pressed);
-                            self.mouse_buttons_pressed = MouseButtonsPressed {
-                                left: record.button_state.left_button(),
-                                right: record.button_state.right_button(),
-                                middle: record.button_state.middle_button(),
-                            };
-
-                            mouse_event
-                        }
-                        InputRecord::WindowBufferSizeEvent(record) => {
-                            // windows starts counting at 0, unix at 1, add one to replicate unix
-                            // behaviour.
-                            Some(Event::Resize(
-                                (record.size.x as i32 + 1) as u16,
-                                (record.size.y as i32 + 1) as u16,
-                            ))
-                        }
-                        InputRecord::FocusEvent(record) => {
-                            let event = if record.set_focus {
-                                Event::FocusGained
-                            } else {
-                                Event::FocusLost
-                            };
-                            Some(event)
-                        }
-                        _ => None,
-                    };
-
-                    if let Some(event) = event {
-                        return Ok(Some(InternalEvent::Event(event)));
+            for record in self.pending_records.by_ref() {
+                let event = match record {
+                    InputRecord::KeyEvent(record) => {
+                        handle_key_event(record, &mut self.surrogate_buffer)
                     }
+                    InputRecord::MouseEvent(record) => {
+                        let mouse_event = handle_mouse_event(record, &self.mouse_buttons_pressed);
+                        self.mouse_buttons_pressed = MouseButtonsPressed {
+                            left: record.button_state.left_button(),
+                            right: record.button_state.right_button(),
+                            middle: record.button_state.middle_button(),
+                        };
 
-                    // A record that maps to no event, such as the modifier key records the
-                    // console adds around a shifted character, must not end a poll with a zero
-                    // timeout while more records are queued.
-                    if self.console.number_of_console_input_events()? != 0 {
-                        continue;
+                        mouse_event
                     }
+                    InputRecord::WindowBufferSizeEvent(record) => {
+                        // windows starts counting at 0, unix at 1, add one to replicate unix
+                        // behaviour.
+                        Some(Event::Resize(
+                            (record.size.x as i32 + 1) as u16,
+                            (record.size.y as i32 + 1) as u16,
+                        ))
+                    }
+                    InputRecord::FocusEvent(record) => {
+                        let event = if record.set_focus {
+                            Event::FocusGained
+                        } else {
+                            Event::FocusLost
+                        };
+                        Some(event)
+                    }
+                    _ => None,
+                };
+
+                if let Some(event) = event {
+                    return Ok(Some(InternalEvent::Event(event)));
+                }
+            }
+
+            if self.poll.poll(poll_timeout.leftover())? == Some(true) {
+                let records = self.console.read_console_input()?;
+                if !records.is_empty() {
+                    self.pending_records = records.into_iter();
+                    // Even a zero-timeout poll must skip past records that produce no event.
+                    continue;
                 }
             }
 
@@ -140,13 +140,7 @@ mod tests {
         record
     }
 
-    #[test]
-    #[serial]
-    fn zero_timeout_read_skips_records_without_events() {
-        let records = [
-            key_down_record(VK_SHIFT, 0),
-            key_down_record('A' as i32, 'A' as u16),
-        ];
+    fn write_console_records(records: &[INPUT_RECORD]) {
         let handle = Handle::current_in_handle().unwrap();
         let mut written = 0;
         // SAFETY: The handle is a console input handle and `records` outlives the call.
@@ -163,6 +157,15 @@ mod tests {
             );
         }
         assert_eq!(written, records.len() as u32);
+    }
+
+    #[test]
+    #[serial]
+    fn zero_timeout_read_skips_records_without_events() {
+        write_console_records(&[
+            key_down_record(VK_SHIFT, 0),
+            key_down_record('A' as i32, 'A' as u16),
+        ]);
 
         let mut source = WindowsEventSource::new().unwrap();
         assert_eq!(
@@ -172,5 +175,32 @@ mod tests {
                 KeyModifiers::SHIFT
             ))))
         );
+    }
+
+    #[test]
+    #[serial]
+    fn reads_queued_keys_in_one_batch_and_returns_each_in_order() {
+        write_console_records(&[
+            key_down_record('A' as i32, 'A' as u16),
+            key_down_record('B' as i32, 'B' as u16),
+        ]);
+
+        let mut source = WindowsEventSource::new().unwrap();
+        let shifted_key = |c| {
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char(c),
+                KeyModifiers::SHIFT,
+            ))))
+        };
+        assert_eq!(
+            source.try_read(Some(Duration::ZERO)).unwrap(),
+            shifted_key('A')
+        );
+        assert_eq!(source.console.number_of_console_input_events().unwrap(), 0);
+        assert_eq!(
+            source.try_read(Some(Duration::ZERO)).unwrap(),
+            shifted_key('B')
+        );
+        assert_eq!(source.try_read(Some(Duration::ZERO)).unwrap(), None);
     }
 }
