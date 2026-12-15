@@ -272,6 +272,15 @@ impl<'de> serde::de::Deserialize<'de> for Color {
     where
         D: serde::de::Deserializer<'de>,
     {
+        // `u8::from_str` also accepts a leading `+`, which a color component shouldn't.
+        fn parse_u8(s: &str) -> Result<u8, ()> {
+            if s.bytes().all(|b| b.is_ascii_digit()) {
+                s.parse().map_err(|_| ())
+            } else {
+                Err(())
+            }
+        }
+
         struct ColorVisitor;
         impl serde::de::Visitor<'_> for ColorVisitor {
             type Value = Color;
@@ -291,7 +300,7 @@ impl<'de> serde::de::Deserialize<'de> for Color {
                         // strip away `ansi_(..)' and get the inner value between parenthesis.
                         let results = value.replace("ansi_(", "").replace(")", "");
 
-                        let ansi_val = results.parse::<u8>();
+                        let ansi_val = parse_u8(&results);
 
                         if let Ok(ansi) = ansi_val {
                             return Ok(Color::AnsiValue(ansi));
@@ -306,21 +315,19 @@ impl<'de> serde::de::Deserialize<'de> for Color {
                             .collect::<Vec<String>>();
 
                         if results.len() == 3 {
-                            let r = results[0].parse::<u8>();
-                            let g = results[1].parse::<u8>();
-                            let b = results[2].parse::<u8>();
+                            let r = parse_u8(&results[0]);
+                            let g = parse_u8(&results[1]);
+                            let b = parse_u8(&results[2]);
 
                             if let (Ok(r), Ok(g), Ok(b)) = (r, g, b) {
                                 return Ok(Color::Rgb { r, g, b });
                             }
                         }
                     } else if let Some(hex) = value.strip_prefix('#') {
-                        if hex.is_ascii() && hex.len() == 6 {
-                            let r = u8::from_str_radix(&hex[0..2], 16);
-                            let g = u8::from_str_radix(&hex[2..4], 16);
-                            let b = u8::from_str_radix(&hex[4..6], 16);
-
-                            if let (Ok(r), Ok(g), Ok(b)) = (r, g, b) {
+                        // Check the digits ourselves, as `from_str_radix` also accepts a leading `+`.
+                        if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            if let Ok(rgb) = u32::from_str_radix(hex, 16) {
+                                let [_, r, g, b] = rgb.to_be_bytes();
                                 return Ok(Color::Rgb { r, g, b });
                             }
                         }
@@ -447,6 +454,13 @@ mod serde_tests {
     fn test_deserial_invalid_rgb() {
         assert!(serde_json::from_str::<Color>("\"rgb_(255,255,255,255)\"").is_err());
         assert!(serde_json::from_str::<Color>("\"rgb_(256,255,255)\"").is_err());
+        // `u8::from_str` accepts a leading `+`, a component doesn't.
+        assert!(serde_json::from_str::<Color>("\"rgb_(+1,+2,+3)\"").is_err());
+    }
+
+    #[test]
+    fn test_deserial_invalid_ansi() {
+        assert!(serde_json::from_str::<Color>("\"ansi_(+5)\"").is_err());
     }
 
     #[test]
@@ -465,6 +479,8 @@ mod serde_tests {
     fn test_deserial_invalid_rgb_hex() {
         assert!(serde_json::from_str::<Color>("\"#FFFFFFFF\"").is_err());
         assert!(serde_json::from_str::<Color>("\"#FFGFFF\"").is_err());
+        // `from_str_radix` accepts a leading `+`, a hex colour doesn't.
+        assert!(serde_json::from_str::<Color>("\"#+f+f+f\"").is_err());
         // Ferris is 4 bytes so this will be considered the correct length.
         assert!(serde_json::from_str::<Color>("\"#ff🦀\"").is_err());
     }
