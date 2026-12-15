@@ -64,10 +64,10 @@ macro_rules! osc {
 #[macro_export]
 macro_rules! queue {
     ($writer:expr $(, $command:expr)* $(,)?) => {{
-        use ::std::io::Write;
+        use $crate::WriteByRef as _;
 
         // This allows the macro to take both mut impl Write and &mut impl Write.
-        ::std::result::Result::Ok($writer.by_ref())
+        ::std::result::Result::Ok($writer.crossterm_by_ref())
             $(.and_then(|writer| $crate::QueueableCommand::queue(writer, $command)))*
             .map(|_| ())
     }}
@@ -118,12 +118,12 @@ macro_rules! queue {
 #[macro_export]
 macro_rules! execute {
     ($writer:expr $(, $command:expr)* $(,)? ) => {{
-        use ::std::io::Write;
+        use $crate::WriteByRef as _;
 
         // Queue each command, then flush
         $crate::queue!($writer $(, $command)*)
             .and_then(|()| {
-                ::std::io::Write::flush($writer.by_ref())
+                ::std::io::Write::flush($writer.crossterm_by_ref())
             })
     }}
 }
@@ -188,7 +188,7 @@ mod tests {
 
     #[cfg(not(windows))]
     mod unix {
-        use std::fmt;
+        use std::{cell::RefCell, fmt, io};
 
         use super::FakeWrite;
         use crate::command::Command;
@@ -263,6 +263,56 @@ mod tests {
             execute!(&mut result, const { FakeCommand }).unwrap();
             assert_eq!(&result.buffer, "cmd");
             assert!(result.flushed);
+        }
+
+        #[test]
+        fn test_queue_and_execute_dyn_write() {
+            let mut result = FakeWrite::default();
+            let writer: &mut dyn io::Write = &mut result;
+            queue!(writer, FakeCommand).unwrap();
+            execute!(writer, FakeCommand).unwrap();
+            assert_eq!(&result.buffer, "cmdcmd");
+            assert!(result.flushed);
+        }
+
+        #[test]
+        fn test_queue_and_execute_unsized_generic() {
+            fn write_unsized<W: io::Write + ?Sized>(writer: &mut W) {
+                queue!(writer, FakeCommand).unwrap();
+                execute!(writer, FakeCommand).unwrap();
+            }
+
+            let mut result = FakeWrite::default();
+            let writer: &mut dyn io::Write = &mut result;
+            write_unsized(writer);
+            assert_eq!(&result.buffer, "cmdcmd");
+            assert!(result.flushed);
+        }
+
+        #[test]
+        fn test_queue_and_execute_boxed_dyn_write() {
+            let mut result: Box<dyn io::Write> = Box::new(FakeWrite::default());
+            queue!(result, FakeCommand).unwrap();
+            execute!(result, FakeCommand).unwrap();
+        }
+
+        #[test]
+        fn test_queue_and_execute_refcell_borrow_mut() {
+            let result = RefCell::new(FakeWrite::default());
+            queue!(result.borrow_mut(), FakeCommand).unwrap();
+            assert_eq!(&result.borrow().buffer, "cmd");
+            assert!(!result.borrow().flushed);
+            execute!(result.borrow_mut(), FakeCommand).unwrap();
+            assert_eq!(&result.borrow().buffer, "cmdcmd");
+            assert!(result.borrow().flushed);
+        }
+
+        #[test]
+        fn test_queue_and_execute_owned_vec() {
+            let mut result = Vec::new();
+            queue!(result, FakeCommand).unwrap();
+            execute!(result, FakeCommand).unwrap();
+            assert_eq!(result, b"cmdcmd");
         }
     }
 
