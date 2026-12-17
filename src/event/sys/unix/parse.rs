@@ -1,8 +1,9 @@
 use std::io;
 
 use crate::event::{
-    Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, KeyboardEnhancementFlags,
-    MediaKeyCode, ModifierKeyCode, MouseButton, MouseEvent, MouseEventKind,
+    ColorScheme, Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers,
+    KeyboardEnhancementFlags, MediaKeyCode, ModifierKeyCode, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 
 use crate::event::internal::InternalEvent;
@@ -180,6 +181,7 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         b'?' => match buffer[buffer.len() - 1] {
             b'u' => return parse_csi_keyboard_enhancement_flags(buffer),
             b'c' => return parse_csi_primary_device_attributes(buffer),
+            b'n' => return parse_csi_private_device_status_report(buffer),
             // A final byte we have no parser for still ends the sequence.
             // Returning Ok(None) here wedges the reader and swallows later input (#1104).
             0x40..=0x7E => return Err(could_not_parse_event_error()),
@@ -301,6 +303,24 @@ fn parse_csi_primary_device_attributes(buffer: &[u8]) -> io::Result<Option<Inter
     // See <https://vt100.net/docs/vt510-rm/DA1.html>
 
     Ok(Some(InternalEvent::PrimaryDeviceAttributes))
+}
+
+fn parse_csi_private_device_status_report(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    // Color palette update notifications: ESC [ ? 997 ; (1 | 2) n
+    // https://contour-terminal.org/vt-extensions/color-palette-update-notifications/
+    assert!(buffer.starts_with(b"\x1B[?"));
+    assert!(buffer.ends_with(b"n"));
+
+    let params = &buffer[3..buffer.len() - 1];
+    match params {
+        b"997;1" => Ok(Some(InternalEvent::Event(Event::ColorScheme(
+            ColorScheme::Dark,
+        )))),
+        b"997;2" => Ok(Some(InternalEvent::Event(Event::ColorScheme(
+            ColorScheme::Light,
+        )))),
+        _ => Err(could_not_parse_event_error()),
+    }
 }
 
 fn parse_modifiers(mask: u8) -> KeyModifiers {
@@ -1563,11 +1583,40 @@ mod tests {
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
-        // Color-scheme report CSI ? 997 ; 1 n
-        let r = parse_event(b"\x1B[?997;1n", false);
+        // Unrecognised private DSR parameter CSI ? 999 n must also terminate cleanly.
+        let r = parse_event(b"\x1B[?999n", false);
         assert!(
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
+    }
+
+    #[test]
+    fn test_parse_csi_color_scheme_report() {
+        assert_eq!(
+            parse_event(b"\x1B[?997;1n", false).unwrap(),
+            Some(InternalEvent::Event(Event::ColorScheme(ColorScheme::Dark)))
+        );
+        assert_eq!(
+            parse_event(b"\x1B[?997;2n", false).unwrap(),
+            Some(InternalEvent::Event(Event::ColorScheme(ColorScheme::Light)))
+        );
+        assert!(parse_event(b"\x1B[?997;0n", false).is_err());
+        assert!(parse_event(b"\x1B[?997;3n", false).is_err());
+        assert!(parse_event(b"\x1B[?997n", false).is_err());
+        // Incomplete sequence still returns Ok(None) to wait for remaining bytes.
+        assert_eq!(parse_event(b"\x1B[?997;1", false).unwrap(), None);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn test_color_scheme_serde_tokens() {
+        let dark = Event::ColorScheme(ColorScheme::Dark);
+        let light = Event::ColorScheme(ColorScheme::Light);
+        assert_ne!(dark, light);
+        // Verify serde Serialize + Deserialize trait bounds compile cleanly for ColorScheme and Event.
+        fn assert_serde<T: serde::Serialize + serde::de::DeserializeOwned>() {}
+        assert_serde::<ColorScheme>();
+        assert_serde::<Event>();
     }
 }

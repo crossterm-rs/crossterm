@@ -178,7 +178,8 @@ pub use stream::EventStream;
 #[cfg(feature = "bracketed-paste")]
 pub use commands::{DisableBracketedPaste, EnableBracketedPaste};
 pub use commands::{
-    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
+    DisableColorSchemeNotifications, DisableFocusChange, DisableMouseCapture,
+    EnableColorSchemeNotifications, EnableFocusChange, EnableMouseCapture,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 pub use key_code::{KeyCode, MediaKeyCode, ModifierKeyCode};
@@ -314,6 +315,23 @@ pub fn try_read() -> Option<Event> {
     }
 }
 
+/// Represents the terminal's preferred color scheme.
+///
+/// Reported via `CSI ? 997 ; 1 n` (dark) or `CSI ? 997 ; 2 n` (light) when
+/// [`EnableColorSchemeNotifications`] is active or in response to a color scheme
+/// query (`CSI ? 996 n`).
+///
+/// See <https://contour-terminal.org/vt-extensions/color-palette-update-notifications/>.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, PartialOrd, Ord, PartialEq, Eq, Clone, Copy, Hash)]
+#[non_exhaustive]
+pub enum ColorScheme {
+    /// The terminal uses a dark color scheme.
+    Dark,
+    /// The terminal uses a light color scheme.
+    Light,
+}
+
 /// Represents an event.
 ///
 /// New variants may be added in minor releases as crossterm learns to report more of what
@@ -326,6 +344,8 @@ pub enum Event {
     FocusGained,
     /// The terminal lost focus
     FocusLost,
+    /// The terminal's preferred color scheme changed or was reported.
+    ColorScheme(ColorScheme),
     /// A single key event with additional pressed modifiers.
     Key(KeyEvent),
     /// A single mouse event with additional pressed modifiers.
@@ -343,6 +363,7 @@ impl_is_variant! {
     Event {
         FocusGained => is_focus_gained,
         FocusLost => is_focus_lost,
+        ColorScheme(..) => is_color_scheme,
         Key(..) => is_key,
         Mouse(..) => is_mouse,
         #[cfg(feature = "bracketed-paste")]
@@ -544,6 +565,31 @@ impl Event {
             _ => None,
         }
     }
+
+    /// Returns the [`ColorScheme`] if this is a [`Event::ColorScheme`] event, otherwise `None`.
+    #[inline]
+    pub fn as_color_scheme_event(&self) -> Option<ColorScheme> {
+        match self {
+            Event::ColorScheme(scheme) => Some(*scheme),
+            _ => None,
+        }
+    }
+}
+
+impl From<ColorScheme> for Event {
+    /// Wraps a [`ColorScheme`] in [`Event::ColorScheme`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use crossterm::event::{ColorScheme, Event};
+    ///
+    /// let event: Event = ColorScheme::Dark.into();
+    /// assert_eq!(event, Event::ColorScheme(ColorScheme::Dark));
+    /// ```
+    fn from(scheme: ColorScheme) -> Self {
+        Event::ColorScheme(scheme)
+    }
 }
 
 impl From<KeyEvent> for Event {
@@ -607,6 +653,10 @@ mod tests {
         let event = Event::FocusLost;
         assert!(event.is_focus_lost());
         assert!(!event.is_focus_gained());
+        assert!(!event.is_key());
+
+        let event = Event::ColorScheme(ColorScheme::Dark);
+        assert!(event.is_color_scheme());
         assert!(!event.is_key());
 
         let event = Event::Resize(1, 1);
@@ -675,6 +725,14 @@ mod tests {
         let event = Event::Resize(1, 1);
         assert_eq!(event.as_resize_event(), Some((1, 1)));
         assert_eq!(event.as_key_event(), None);
+
+        let event = Event::ColorScheme(ColorScheme::Light);
+        assert_eq!(event.as_color_scheme_event(), Some(ColorScheme::Light));
+        assert_eq!(event.as_key_event(), None);
+        assert_eq!(
+            Event::from(ColorScheme::Dark),
+            Event::ColorScheme(ColorScheme::Dark)
+        );
 
         let event = Event::Mouse(MOUSE_CLICK);
         assert_eq!(event.as_mouse_event(), Some(MOUSE_CLICK));

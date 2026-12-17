@@ -135,6 +135,69 @@ impl Command for DisableFocusChange {
     }
 }
 
+/// A command that enables color palette update notifications (`DECSET 2031`).
+///
+/// It should be paired with [`DisableColorSchemeNotifications`] at the end of execution.
+///
+/// Color scheme notifications can be captured with [read](./fn.read.html)/[poll](./fn.poll.html).
+/// See <https://contour-terminal.org/vt-extensions/color-palette-update-notifications/>.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnableColorSchemeNotifications;
+
+impl Command for EnableColorSchemeNotifications {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?2031h"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Color scheme notifications not implemented in the legacy Windows API.",
+        ))
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        false
+    }
+}
+
+/// A command that disables color palette update notifications (`DECRST 2031`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisableColorSchemeNotifications;
+
+impl Command for DisableColorSchemeNotifications {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?2031l"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_scheme_notification_commands_write_expected_csi() {
+        let mut buf = String::new();
+        EnableColorSchemeNotifications.write_ansi(&mut buf).unwrap();
+        DisableColorSchemeNotifications
+            .write_ansi(&mut buf)
+            .unwrap();
+        assert_eq!(buf, "\x1B[?2031h\x1B[?2031l");
+    }
+}
+
 /// A command that enables [bracketed paste mode](https://en.wikipedia.org/wiki/Bracketed-paste).
 ///
 /// It should be paired with [`DisableBracketedPaste`] at the end of execution.
