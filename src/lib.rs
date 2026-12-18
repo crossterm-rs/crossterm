@@ -296,6 +296,16 @@
 
 pub use crate::command::{Command, ExecutableCommand, QueueableCommand, SynchronizedUpdate};
 
+#[doc(hidden)]
+pub trait WriteByRef: std::io::Write {
+    #[inline]
+    fn crossterm_by_ref(&mut self) -> &mut Self {
+        self
+    }
+}
+
+impl<T: std::io::Write + ?Sized> WriteByRef for T {}
+
 /// A module to work with the terminal cursor
 pub mod cursor;
 /// A module to read events.
