@@ -1,0 +1,4 @@
+# Spell check config for typos: https://github.com/crate-ci/typos
+[default.extend-words]
+# Project name, not a misspelling of "ratatouille".
+ratatui = "ratatui"
