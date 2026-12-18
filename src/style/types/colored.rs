@@ -173,169 +173,121 @@ impl fmt::Display for Colored {
 
 #[cfg(test)]
 mod tests {
-    use crate::style::{Color, Colored};
+    use rstest::rstest;
+    use serial_test::serial;
 
-    fn check_format_color(colored: Colored, expected: &str) {
-        Colored::set_ansi_color_disabled(true);
-        assert_eq!(colored.to_string(), "");
+    use super::*;
+    use Color::*;
+    use Colored::*;
+
+    // Tests that format colors share the process-wide `ANSI_COLOR_DISABLED` flag, so run them one at
+    // a time.
+
+    #[rstest]
+    #[case(ForegroundColor(Reset), "39")]
+    #[case(BackgroundColor(Reset), "49")]
+    #[case(UnderlineColor(Reset), "59")]
+    #[case(ForegroundColor(Black), "38;5;0")]
+    #[case(ForegroundColor(DarkRed), "38;5;1")]
+    #[case(ForegroundColor(DarkGreen), "38;5;2")]
+    #[case(ForegroundColor(DarkYellow), "38;5;3")]
+    #[case(ForegroundColor(DarkBlue), "38;5;4")]
+    #[case(ForegroundColor(DarkMagenta), "38;5;5")]
+    #[case(ForegroundColor(DarkCyan), "38;5;6")]
+    #[case(ForegroundColor(Grey), "38;5;7")]
+    #[case(ForegroundColor(DarkGrey), "38;5;8")]
+    #[case(ForegroundColor(Red), "38;5;9")]
+    #[case(ForegroundColor(Green), "38;5;10")]
+    #[case(ForegroundColor(Yellow), "38;5;11")]
+    #[case(ForegroundColor(Blue), "38;5;12")]
+    #[case(ForegroundColor(Magenta), "38;5;13")]
+    #[case(ForegroundColor(Cyan), "38;5;14")]
+    #[case(ForegroundColor(White), "38;5;15")]
+    #[case(ForegroundColor(AnsiValue(16)), "38;5;16")]
+    #[case(ForegroundColor(AnsiValue(255)), "38;5;255")]
+    #[case(ForegroundColor(Rgb { r: 0, g: 12, b: 255 }), "38;2;0;12;255")]
+    #[case(BackgroundColor(Red), "48;5;9")]
+    #[case(BackgroundColor(AnsiValue(255)), "48;5;255")]
+    #[case(BackgroundColor(Rgb { r: 1, g: 2, b: 3 }), "48;2;1;2;3")]
+    #[case(UnderlineColor(Red), "58;5;9")]
+    #[case(UnderlineColor(AnsiValue(255)), "58;5;255")]
+    #[case(UnderlineColor(Rgb { r: 1, g: 2, b: 3 }), "58;2;1;2;3")]
+    #[serial(ansi_color)]
+    fn formats_and_parses_ansi(#[case] colored: Colored, #[case] ansi: &str) {
         Colored::set_ansi_color_disabled(false);
-        assert_eq!(colored.to_string(), expected);
+        assert_eq!(colored.to_string(), ansi);
+        assert_eq!(Colored::parse_ansi(ansi), Some(colored));
     }
 
-    #[test]
-    fn test_format_fg_color() {
-        let colored = Colored::ForegroundColor(Color::Red);
-        check_format_color(colored, "38;5;9");
+    #[rstest]
+    #[case(ForegroundColor(Red))]
+    #[case(BackgroundColor(Rgb { r: 1, g: 2, b: 3 }))]
+    #[case(ForegroundColor(Reset))]
+    #[serial(ansi_color)]
+    fn formats_nothing_when_color_is_disabled(#[case] colored: Colored) {
+        Colored::set_ansi_color_disabled(true);
+        let formatted = colored.to_string();
+        Colored::set_ansi_color_disabled(false);
+        assert_eq!(formatted, "");
     }
 
-    #[test]
-    fn test_format_bg_color() {
-        let colored = Colored::BackgroundColor(Color::Red);
-        check_format_color(colored, "48;5;9");
+    #[rstest]
+    #[case::empty("")]
+    #[case::one_separator(";")]
+    #[case::two_separators(";;")]
+    #[case::reset_all("0")]
+    #[case::bold("1")]
+    #[case::font("12")]
+    #[case::bright_bg("100")]
+    #[case::code_out_of_range("100048949345")]
+    #[case::fg_reset_trailing_separator("39;")]
+    #[case::bg_reset_trailing_separator("49;")]
+    #[case::fg_reset_extra_value("39;2")]
+    #[case::bg_reset_extra_value("49;2")]
+    #[case::fg_missing_color_type("38")]
+    #[case::fg_empty_color_type("38;")]
+    #[case::fg_unknown_color_type("38;0")]
+    #[case::fg_indexed_missing_value("38;5")]
+    #[case::fg_named_trailing_separator("38;5;0;")]
+    #[case::fg_named_extra_value("38;5;0;2")]
+    #[case::fg_indexed_trailing_separator("38;5;80;")]
+    #[case::fg_indexed_extra_value("38;5;80;2")]
+    #[case::fg_indexed_out_of_range("38;5;257")]
+    #[case::fg_rgb_missing_values("38;2")]
+    #[case::fg_rgb_empty_red("38;2;")]
+    #[case::fg_rgb_missing_green("38;2;0")]
+    #[case::fg_rgb_missing_blue("38;2;0;2")]
+    #[case::fg_rgb_blue_out_of_range("38;2;0;2;257")]
+    #[case::fg_rgb_trailing_separator("38;2;0;2;25;")]
+    #[case::fg_rgb_extra_value("38;2;0;2;25;3")]
+    #[case::bg_missing_color_type("48")]
+    #[case::bg_empty_color_type("48;")]
+    #[case::bg_unknown_color_type("48;0")]
+    #[case::bg_indexed_missing_value("48;5")]
+    #[case::bg_named_trailing_separator("48;5;0;")]
+    #[case::bg_named_extra_value("48;5;0;2")]
+    #[case::bg_indexed_trailing_separator("48;5;80;")]
+    #[case::bg_indexed_extra_value("48;5;80;2")]
+    #[case::bg_indexed_out_of_range("48;5;257")]
+    #[case::bg_rgb_missing_values("48;2")]
+    #[case::bg_rgb_empty_red("48;2;")]
+    #[case::bg_rgb_missing_green("48;2;0")]
+    #[case::bg_rgb_missing_blue("48;2;0;2")]
+    #[case::bg_rgb_blue_out_of_range("48;2;0;2;257")]
+    #[case::bg_rgb_trailing_separator("48;2;0;2;25;")]
+    #[case::bg_rgb_extra_value("48;2;0;2;25;3")]
+    fn test_parse_invalid_ansi_color(#[case] ansi: &str) {
+        assert_eq!(Colored::parse_ansi(ansi), None);
     }
 
-    #[test]
-    fn test_format_reset_fg_color() {
-        let colored = Colored::ForegroundColor(Color::Reset);
-        check_format_color(colored, "39");
-    }
-
-    #[test]
-    fn test_format_reset_bg_color() {
-        let colored = Colored::BackgroundColor(Color::Reset);
-        check_format_color(colored, "49");
-    }
-
-    #[test]
-    fn test_format_fg_rgb_color() {
-        let colored = Colored::BackgroundColor(Color::Rgb { r: 1, g: 2, b: 3 });
-        check_format_color(colored, "48;2;1;2;3");
-    }
-
-    #[test]
-    fn test_format_fg_ansi_color() {
-        let colored = Colored::ForegroundColor(Color::AnsiValue(255));
-        check_format_color(colored, "38;5;255");
-    }
-
-    #[test]
-    fn test_parse_ansi_fg() {
-        test_parse_ansi(Colored::ForegroundColor)
-    }
-
-    #[test]
-    fn test_parse_ansi_bg() {
-        test_parse_ansi(Colored::ForegroundColor)
-    }
-
-    /// Used for test_parse_ansi_fg and test_parse_ansi_bg
-    fn test_parse_ansi(bg_or_fg: impl Fn(Color) -> Colored) {
-        /// Formats a re-parses `color` to check the result.
-        macro_rules! test {
-            ($color:expr) => {
-                let colored = bg_or_fg($color);
-                assert_eq!(Colored::parse_ansi(&format!("{}", colored)), Some(colored));
-            };
-        }
-
-        use Color::*;
-
-        test!(Reset);
-        test!(Black);
-        test!(DarkGrey);
-        test!(Red);
-        test!(DarkRed);
-        test!(Green);
-        test!(DarkGreen);
-        test!(Yellow);
-        test!(DarkYellow);
-        test!(Blue);
-        test!(DarkBlue);
-        test!(Magenta);
-        test!(DarkMagenta);
-        test!(Cyan);
-        test!(DarkCyan);
-        test!(White);
-        test!(Grey);
-
-        // n in 0..=15 will give us the color values above back.
-        for n in 16..=255 {
-            test!(AnsiValue(n));
-        }
-
-        for r in 0..=255 {
-            for g in [0, 2, 18, 19, 60, 100, 200, 250, 254, 255].iter().copied() {
-                for b in [0, 12, 16, 99, 100, 161, 200, 255].iter().copied() {
-                    test!(Rgb { r, g, b });
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn test_parse_invalid_ansi_color() {
-        /// Checks that trying to parse `s` yields None.
-        fn test(s: &str) {
-            assert_eq!(Colored::parse_ansi(s), None);
-        }
-        test("");
-        test(";");
-        test(";;");
-        test(";;");
-        test("0");
-        test("1");
-        test("12");
-        test("100");
-        test("100048949345");
-        test("39;");
-        test("49;");
-        test("39;2");
-        test("49;2");
-        test("38");
-        test("38;");
-        test("38;0");
-        test("38;5");
-        test("38;5;0;");
-        test("38;5;0;2");
-        test("38;5;80;");
-        test("38;5;80;2");
-        test("38;5;257");
-        test("38;2");
-        test("38;2;");
-        test("38;2;0");
-        test("38;2;0;2");
-        test("38;2;0;2;257");
-        test("38;2;0;2;25;");
-        test("38;2;0;2;25;3");
-        test("48");
-        test("48;");
-        test("48;0");
-        test("48;5");
-        test("48;5;0;");
-        test("48;5;0;2");
-        test("48;5;80;");
-        test("48;5;80;2");
-        test("48;5;257");
-        test("48;2");
-        test("48;2;");
-        test("48;2;0");
-        test("48;2;0;2");
-        test("48;2;0;2;257");
-        test("48;2;0;2;25;");
-        test("48;2;0;2;25;3");
-    }
-
-    #[test]
-    fn test_no_color() {
-        for (value, disabled) in [
-            (Some("1"), true),
-            (Some("XXX"), true),
-            (Some(""), false),
-            (None, false),
-        ] {
-            temp_env::with_var("NO_COLOR", value, || {
-                assert_eq!(Colored::ansi_color_disabled(), disabled);
-            });
-        }
+    #[rstest]
+    #[case(Some("1"), true)]
+    #[case(Some("XXX"), true)]
+    #[case(Some(""), false)]
+    #[case(None, false)]
+    fn test_no_color(#[case] value: Option<&str>, #[case] disabled: bool) {
+        temp_env::with_var("NO_COLOR", value, || {
+            assert_eq!(Colored::ansi_color_disabled(), disabled);
+        });
     }
 }

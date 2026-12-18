@@ -76,30 +76,33 @@ impl From<Colored> for Colors {
 
 #[cfg(test)]
 mod tests {
-    use crate::style::{Color, Colored, Colors};
+    use rstest::rstest;
+
+    use super::*;
+    use Color::*;
 
     #[test]
     fn test_colors_from_colored() {
         assert_eq!(
-            Colors::from(Colored::ForegroundColor(Color::Blue)),
+            Colors::from(Colored::ForegroundColor(Blue)),
             Colors {
-                foreground: Some(Color::Blue),
+                foreground: Some(Blue),
                 background: None,
             }
         );
 
         assert_eq!(
-            Colors::from(Colored::BackgroundColor(Color::Blue)),
+            Colors::from(Colored::BackgroundColor(Blue)),
             Colors {
                 foreground: None,
-                background: Some(Color::Blue),
+                background: Some(Blue),
             }
         );
 
         // there is no field to keep an underline color in, but it must not
         // turn into a background color
         assert_eq!(
-            Colors::from(Colored::UnderlineColor(Color::Blue)),
+            Colors::from(Colored::UnderlineColor(Blue)),
             Colors {
                 foreground: None,
                 background: None,
@@ -111,7 +114,7 @@ mod tests {
     fn test_colors_from_parsed_underline_color() {
         // SGR 58 sets an underline color, 59 resets it
         let underline = Colored::parse_ansi("58;5;1").unwrap();
-        assert_eq!(underline, Colored::UnderlineColor(Color::DarkRed));
+        assert_eq!(underline, Colored::UnderlineColor(DarkRed));
         assert_eq!(
             Colors::from(underline),
             Colors {
@@ -121,7 +124,7 @@ mod tests {
         );
 
         let reset = Colored::parse_ansi("59").unwrap();
-        assert_eq!(reset, Colored::UnderlineColor(Color::Reset));
+        assert_eq!(reset, Colored::UnderlineColor(Reset));
         assert_eq!(
             Colors::from(reset),
             Colors {
@@ -133,164 +136,32 @@ mod tests {
         // the pattern from the `Colors` doc example: reading a color out of a
         // config must not repaint the background when that color is an
         // underline color
-        let defaults = Colors::new(Color::Green, Color::Black);
+        let defaults = Colors::new(Green, Black);
         assert_eq!(defaults.then(&underline.into()), defaults);
     }
 
-    #[test]
-    fn test_colors_then() {
-        use Color::*;
-
-        assert_eq!(
-            Colors {
-                foreground: None,
-                background: None,
-            }
-            .then(&Colors {
-                foreground: None,
-                background: None,
-            }),
-            Colors {
-                foreground: None,
-                background: None,
-            }
-        );
-
-        assert_eq!(
-            Colors {
-                foreground: None,
-                background: None,
-            }
-            .then(&Colors {
-                foreground: Some(Black),
-                background: None,
-            }),
-            Colors {
-                foreground: Some(Black),
-                background: None,
-            }
-        );
-
-        assert_eq!(
-            Colors {
-                foreground: None,
-                background: None,
-            }
-            .then(&Colors {
-                foreground: None,
-                background: Some(Grey),
-            }),
-            Colors {
-                foreground: None,
-                background: Some(Grey),
-            }
-        );
-
-        assert_eq!(
-            Colors {
-                foreground: None,
-                background: None,
-            }
-            .then(&Colors::new(White, Grey)),
-            Colors::new(White, Grey),
-        );
-
-        assert_eq!(
-            Colors {
-                foreground: None,
-                background: Some(Blue),
-            }
-            .then(&Colors::new(White, Grey)),
-            Colors::new(White, Grey),
-        );
-
-        assert_eq!(
-            Colors {
-                foreground: Some(Blue),
-                background: None,
-            }
-            .then(&Colors::new(White, Grey)),
-            Colors::new(White, Grey),
-        );
-
-        assert_eq!(
-            Colors::new(Blue, Green).then(&Colors::new(White, Grey)),
-            Colors::new(White, Grey),
-        );
-
-        assert_eq!(
-            Colors {
-                foreground: Some(Blue),
-                background: Some(Green),
-            }
-            .then(&Colors {
-                foreground: None,
-                background: Some(Grey),
-            }),
-            Colors {
-                foreground: Some(Blue),
-                background: Some(Grey),
-            }
-        );
-
-        assert_eq!(
-            Colors {
-                foreground: Some(Blue),
-                background: Some(Green),
-            }
-            .then(&Colors {
-                foreground: Some(White),
-                background: None,
-            }),
-            Colors {
-                foreground: Some(White),
-                background: Some(Green),
-            }
-        );
-
-        assert_eq!(
-            Colors {
-                foreground: Some(Blue),
-                background: Some(Green),
-            }
-            .then(&Colors {
-                foreground: None,
-                background: None,
-            }),
-            Colors {
-                foreground: Some(Blue),
-                background: Some(Green),
-            }
-        );
-
-        assert_eq!(
-            Colors {
-                foreground: None,
-                background: Some(Green),
-            }
-            .then(&Colors {
-                foreground: None,
-                background: None,
-            }),
-            Colors {
-                foreground: None,
-                background: Some(Green),
-            }
-        );
-
-        assert_eq!(
-            Colors {
-                foreground: Some(Blue),
-                background: None,
-            }
-            .then(&Colors {
-                foreground: None,
-                background: None,
-            }),
-            Colors {
-                foreground: Some(Blue),
-                background: None,
-            }
-        );
+    #[rstest]
+    #[case::empty_then_empty((None, None), (None, None), (None, None))]
+    #[case::empty_then_fg((None, None), (Some(Black), None), (Some(Black), None))]
+    #[case::empty_then_bg((None, None), (None, Some(Grey)), (None, Some(Grey)))]
+    #[case::empty_then_both((None, None), (Some(White), Some(Grey)), (Some(White), Some(Grey)))]
+    #[case::bg_then_both((None, Some(Blue)), (Some(White), Some(Grey)), (Some(White), Some(Grey)))]
+    #[case::fg_then_both((Some(Blue), None), (Some(White), Some(Grey)), (Some(White), Some(Grey)))]
+    #[case::both_then_both((Some(Blue), Some(Green)), (Some(White), Some(Grey)), (Some(White), Some(Grey)))]
+    #[case::both_then_bg((Some(Blue), Some(Green)), (None, Some(Grey)), (Some(Blue), Some(Grey)))]
+    #[case::both_then_fg((Some(Blue), Some(Green)), (Some(White), None), (Some(White), Some(Green)))]
+    #[case::both_then_empty((Some(Blue), Some(Green)), (None, None), (Some(Blue), Some(Green)))]
+    #[case::bg_then_empty((None, Some(Green)), (None, None), (None, Some(Green)))]
+    #[case::fg_then_empty((Some(Blue), None), (None, None), (Some(Blue), None))]
+    fn test_colors_then(
+        #[case] initial: (Option<Color>, Option<Color>),
+        #[case] next: (Option<Color>, Option<Color>),
+        #[case] expected: (Option<Color>, Option<Color>),
+    ) {
+        let colors = |(foreground, background)| Colors {
+            foreground,
+            background,
+        };
+        assert_eq!(colors(initial).then(&colors(next)), colors(expected));
     }
 }

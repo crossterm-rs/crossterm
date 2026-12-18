@@ -197,8 +197,11 @@ fn parse_key_event_record(key_event: &KeyEventRecord) -> Option<WindowsKeyEvent>
     let modifiers = KeyModifiers::from(&key_event.control_key_state);
     let virtual_key_code = key_event.virtual_key_code as i32;
 
-    // We normally ignore all key release events, but we will make an exception for an Alt key
-    // release if it carries a u_char value, as this indicates an Alt code.
+    // An Alt key release that carries a u_char value completes an Alt code. The console also
+    // delivers pasted characters that the keyboard layout cannot type this way. The character is
+    // reported as a key press, because this record is the only one that carries it.
+    // .NET does the same:
+    // https://github.com/dotnet/runtime/blob/9efd510a2afa5a125e4d14c60d27a4ed585331a7/src/libraries/System.Console/src/System/ConsolePal.Windows.cs#L216-L221
     let is_alt_code = virtual_key_code == VK_MENU && !key_event.key_down && key_event.u_char != 0;
     if is_alt_code {
         let utf16 = key_event.u_char;
@@ -211,13 +214,7 @@ fn parse_key_event_record(key_event: &KeyEventRecord) -> Option<WindowsKeyEvent>
                 // u16 values that are invalid when directly interpreted as unicode scalar
                 // values.
                 let ch = std::char::from_u32(unicode_scalar_value as u32).unwrap();
-                let key_code = KeyCode::Char(ch);
-                let kind = if key_event.key_down {
-                    KeyEventKind::Press
-                } else {
-                    KeyEventKind::Release
-                };
-                let key_event = KeyEvent::new_with_kind(key_code, modifiers, kind);
+                let key_event = KeyEvent::new(KeyCode::Char(ch), modifiers);
                 return Some(WindowsKeyEvent::KeyEvent(key_event));
             }
         }
@@ -235,6 +232,9 @@ fn parse_key_event_record(key_event: &KeyEventRecord) -> Option<WindowsKeyEvent>
         VK_SHIFT | VK_CONTROL | VK_MENU => None,
         VK_BACK => Some(KeyCode::Backspace),
         VK_ESCAPE => Some(KeyCode::Esc),
+        // ConPTY passes on terminal replies and unrecognized escape sequences one character at a
+        // time, without a virtual key.
+        0 if key_event.u_char == 0x1b => Some(KeyCode::Esc),
         VK_RETURN => Some(KeyCode::Enter),
         VK_F1..=VK_F24 => Some(KeyCode::F((key_event.virtual_key_code - 111) as u8)),
         VK_LEFT => Some(KeyCode::Left),
@@ -258,9 +258,21 @@ fn parse_key_event_record(key_event: &KeyEventRecord) -> Option<WindowsKeyEvent>
                     // character the key normally maps to on the user's keyboard layout.
                     // The keys that intentionally generate control codes (ESC, ENTER, TAB, etc.)
                     // are handled by their virtual key codes above.
-                    get_char_for_key(key_event).map(KeyCode::Char)
+                    // Ctrl+letter is reported by its letter, so shortcuts work on any layout.
+                    get_ctrl_letter(key_event)
+                        .or_else(|| get_char_for_key(key_event))
+                        .or_else(|| {
+                            ctrl_space_fallback(key_event.virtual_key_code, utf16, modifiers)
+                        })
+                        .map(KeyCode::Char)
                 }
                 surrogate @ 0xD800..=0xDFFF => {
+                    // The emoji panel and Windows Terminal paste send a press and a release for
+                    // each UTF-16 code unit. Ignore the releases, otherwise each surrogate pairs
+                    // with its own release and the character is lost.
+                    if !key_event.key_down {
+                        return None;
+                    }
                     return Some(WindowsKeyEvent::Surrogate(surrogate));
                 }
                 unicode_scalar_value => {
@@ -285,6 +297,48 @@ fn parse_key_event_record(key_event: &KeyEventRecord) -> Option<WindowsKeyEvent>
     }
 
     None
+}
+
+/// Returns the ASCII letter for a Ctrl+letter key on any keyboard layout, or `None` for other keys.
+///
+/// Only Shift selects the uppercase letter. Caps Lock is ignored, as it is on Unix.
+fn get_ctrl_letter(key_event: &KeyEventRecord) -> Option<char> {
+    let modifiers = KeyModifiers::from(&key_event.control_key_state);
+    // Windows reports AltGr as Ctrl+Alt, and AltGr types layout characters.
+    if !modifiers.contains(KeyModifiers::CONTROL) || modifiers.contains(KeyModifiers::ALT) {
+        return None;
+    }
+
+    let index = match (key_event.u_char, key_event.virtual_key_code) {
+        // Ctrl+A to Ctrl+Z produce the control codes 0x01 to 0x1a.
+        (control_code @ 0x01..=0x1a, _) => control_code - 0x01,
+        // Some layouts, such as Armenian, produce no character for Ctrl+Shift+letter. The virtual
+        // key codes 0x41 to 0x5a are the A to Z keys.
+        (0x00, letter_key @ 0x41..=0x5a) => letter_key - 0x41,
+        _ => return None,
+    };
+    let letter = char::from(b'a' + index as u8);
+    if modifiers.contains(KeyModifiers::SHIFT) {
+        Some(letter.to_ascii_uppercase())
+    } else {
+        Some(letter)
+    }
+}
+
+/// The virtual key that ConPTY reports for NUL (Ctrl+Space) on some keyboard layouts.
+///
+/// ConPTY looks up the key for NUL with `VkKeyScanW(0)`, so the result depends on the layout. 0x40
+/// is an unassigned virtual key, so `ToUnicodeEx` cannot translate it.
+const VK_NUL_CONPTY: u16 = 0x40;
+
+/// Maps a NUL key record from ConPTY to `' '`, as the Unix parser does for a NUL byte.
+fn ctrl_space_fallback(
+    virtual_key_code: u16,
+    u_char: u16,
+    modifiers: KeyModifiers,
+) -> Option<char> {
+    (virtual_key_code == VK_NUL_CONPTY && u_char == 0 && modifiers.contains(KeyModifiers::CONTROL))
+        .then_some(' ')
 }
 
 // The 'y' position of a mouse event or resize event is not relative to the window but absolute to
@@ -369,4 +423,143 @@ fn parse_mouse_event_record(
         row: ypos,
         modifiers,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm_winapi::InputRecord;
+    use rstest::rstest;
+    use winapi::um::wincon::{INPUT_RECORD, KEY_EVENT};
+
+    use super::*;
+
+    #[test]
+    fn pairs_pasted_surrogates_across_key_releases() {
+        let mut buffer = None;
+        for ch in ['𠀀', '😀', '🔵'] {
+            let mut units = [0; 2];
+            ch.encode_utf16(&mut units);
+            let [high, low] = units;
+            let records = [(high, true), (high, false), (low, true), (low, false)];
+            let events = records
+                .map(|(unit, down)| handle_key_event(key_record(0, unit, down), &mut buffer));
+            let press = Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            assert_eq!(events, [None, None, Some(press), None]);
+        }
+    }
+
+    #[test]
+    fn alt_code_character_is_a_key_press() {
+        let event = handle_key_event(key_record(VK_MENU, '€' as u16, false), &mut None);
+        let press = Event::Key(KeyEvent::new(KeyCode::Char('€'), KeyModifiers::NONE));
+        assert_eq!(event, Some(press));
+    }
+
+    #[test]
+    fn pairs_alt_code_surrogates_on_key_release() {
+        let mut buffer = None;
+        let events = [0xD83D, 0xDD35]
+            .map(|unit| handle_key_event(key_record(VK_MENU, unit, false), &mut buffer));
+        let press = Event::Key(KeyEvent::new(KeyCode::Char('🔵'), KeyModifiers::NONE));
+        assert_eq!(events, [None, Some(press)]);
+    }
+
+    #[rstest]
+    #[case(0x41, 0x01, LEFT_CTRL_PRESSED, 'a')]
+    #[case(0x43, 0x03, LEFT_CTRL_PRESSED, 'c')]
+    #[case(0x5a, 0x1a, LEFT_CTRL_PRESSED, 'z')]
+    #[case(0x43, 0x03, RIGHT_CTRL_PRESSED, 'c')]
+    #[case(0x43, 0x03, LEFT_CTRL_PRESSED | SHIFT_PRESSED, 'C')]
+    #[case(0x43, 0x03, LEFT_CTRL_PRESSED | CAPSLOCK_ON, 'c')]
+    #[case(0x43, 0x03, LEFT_CTRL_PRESSED | SHIFT_PRESSED | CAPSLOCK_ON, 'C')]
+    #[case::synthesized_without_a_key(0, 0x03, LEFT_CTRL_PRESSED, 'c')]
+    #[case::armenian_ctrl_shift(0x43, 0, LEFT_CTRL_PRESSED | SHIFT_PRESSED, 'C')]
+    #[case::no_character_first_key(0x41, 0, LEFT_CTRL_PRESSED | CAPSLOCK_ON, 'a')]
+    #[case::no_character_last_key(0x5a, 0, LEFT_CTRL_PRESSED | CAPSLOCK_ON, 'z')]
+    #[case::cyrillic_character(0x43, 'с' as u16, LEFT_CTRL_PRESSED, 'с')]
+    #[case::polish_alt_gr_character(0x41, 'ą' as u16, LEFT_CTRL_PRESSED | RIGHT_ALT_PRESSED, 'ą')]
+    fn ctrl_key_reports_character(
+        #[case] virtual_key_code: i32,
+        #[case] unit: u16,
+        #[case] control_key_state: u32,
+        #[case] expected: char,
+        #[values(true, false)] key_down: bool,
+    ) {
+        let record = key_record_with_state(virtual_key_code, unit, key_down, control_key_state);
+        let modifiers = KeyModifiers::from(&record.control_key_state);
+        let Some(Event::Key(event)) = handle_key_event(record, &mut None) else {
+            panic!("expected a key event");
+        };
+        // `KeyEvent` equality ignores the letter's case when Shift is held, so compare the fields.
+        assert_eq!(event.code, KeyCode::Char(expected));
+        assert_eq!(event.modifiers, modifiers);
+        assert_eq!(event.is_press(), key_down);
+    }
+
+    #[test]
+    fn alt_gr_control_code_uses_the_layout() {
+        // Virtual key 0 has no character in any layout, so the layout lookup finds nothing.
+        let state = LEFT_CTRL_PRESSED | RIGHT_ALT_PRESSED;
+        let event = handle_key_event(key_record_with_state(0, 0x03, true, state), &mut None);
+        assert_eq!(event, None);
+    }
+
+    #[test]
+    fn ctrl_space_without_char_maps_to_space() {
+        let ctrl = KeyModifiers::CONTROL;
+        assert_eq!(ctrl_space_fallback(0x40, 0, ctrl), Some(' '));
+        assert_eq!(ctrl_space_fallback(0x40, 0, KeyModifiers::NONE), None);
+        assert_eq!(ctrl_space_fallback(0x20, 0, ctrl), None);
+        assert_eq!(ctrl_space_fallback(0x41, 0, ctrl), None);
+        assert_eq!(ctrl_space_fallback(0x40, 1, ctrl), None);
+    }
+
+    #[test]
+    fn conpty_nul_key_record_parses_as_ctrl_space() {
+        let record = key_record_with_state(0x40, 0, true, LEFT_CTRL_PRESSED);
+        let press = Event::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
+        assert_eq!(handle_key_event(record, &mut None), Some(press));
+    }
+
+    #[test]
+    fn escape_sequence_without_virtual_keys_keeps_its_escape() {
+        let codes = "\x1b[13;2u".encode_utf16().map(|unit| {
+            match handle_key_event(key_record(0, unit, true), &mut None) {
+                Some(Event::Key(event)) => event.code,
+                event => panic!("expected a key event, got {event:?}"),
+            }
+        });
+        let expected = [KeyCode::Esc]
+            .into_iter()
+            .chain("[13;2u".chars().map(KeyCode::Char));
+        assert!(codes.eq(expected));
+    }
+
+    fn key_record(virtual_key_code: i32, unit: u16, key_down: bool) -> KeyEventRecord {
+        key_record_with_state(virtual_key_code, unit, key_down, 0)
+    }
+
+    fn key_record_with_state(
+        virtual_key_code: i32,
+        unit: u16,
+        key_down: bool,
+        control_key_state: u32,
+    ) -> KeyEventRecord {
+        // `ControlKeyState` has no public constructor, so convert an `INPUT_RECORD` instead.
+        // SAFETY: `INPUT_RECORD` contains only integers and unions of integer records.
+        let mut record: INPUT_RECORD = unsafe { std::mem::zeroed() };
+        record.EventType = KEY_EVENT;
+        // SAFETY: `EventType` selects the `KeyEvent` member of the union.
+        unsafe { record.Event.KeyEvent_mut() }.dwControlKeyState = control_key_state;
+        let InputRecord::KeyEvent(key) = InputRecord::from(record) else {
+            panic!("expected a key input record");
+        };
+        KeyEventRecord {
+            virtual_key_code: virtual_key_code as u16,
+            u_char: unit,
+            key_down,
+            repeat_count: 1,
+            ..key
+        }
+    }
 }
