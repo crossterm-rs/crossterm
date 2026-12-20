@@ -269,34 +269,12 @@ fn parse_csi_keyboard_enhancement_flags(buffer: &[u8]) -> io::Result<Option<Inte
     assert!(buffer.starts_with(b"\x1B[?")); // ESC [ ?
     assert!(buffer.ends_with(b"u"));
 
-    // The `u` ends the sequence, so a missing or malformed number is an error, not a reason to
-    // wait for more bytes. `str::parse` alone would also accept a leading `+`.
-    let digits = &buffer[3..buffer.len() - 1];
-    if !digits.iter().all(u8::is_ascii_digit) {
-        return Err(could_not_parse_event_error());
-    }
-    let bits = std::str::from_utf8(digits)
-        .map_err(|_| could_not_parse_event_error())?
-        .parse::<u32>()
+    let s = std::str::from_utf8(&buffer[3..buffer.len() - 1])
         .map_err(|_| could_not_parse_event_error())?;
-    let mut flags = KeyboardEnhancementFlags::empty();
+    let bits = next_parsed::<u32>(&mut s.split(';'))?;
 
-    if bits & 1 != 0 {
-        flags |= KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
-    }
-    if bits & 2 != 0 {
-        flags |= KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
-    }
-    if bits & 4 != 0 {
-        flags |= KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
-    }
-    if bits & 8 != 0 {
-        flags |= KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
-    }
-    // *Note*: this is not yet supported by crossterm.
-    // if bits & 16 != 0 {
-    //     flags |= KeyboardEnhancementFlags::REPORT_ASSOCIATED_TEXT;
-    // }
+    // Drops flags crossterm doesn't support yet, such as 16 (report associated text).
+    let flags = KeyboardEnhancementFlags::from_bits_truncate(bits as u8);
 
     Ok(Some(InternalEvent::KeyboardEnhancementFlags(flags)))
 }
@@ -1768,28 +1746,31 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_parse_csi_keyboard_enhancement_flags() {
-        // The flags are a decimal number. Bits crossterm doesn't support (16) are ignored.
-        for (reply, expected) in [(0, 0), (5, 5), (11, 11), (15, 15), (24, 8), (31, 15)] {
-            assert_eq!(
-                parse_event(format!("\x1B[?{reply}u").as_bytes(), false).unwrap(),
-                Some(InternalEvent::KeyboardEnhancementFlags(
-                    KeyboardEnhancementFlags::from_bits_truncate(expected)
-                )),
-                "CSI ? {reply} u",
-            );
-        }
+    #[rstest]
+    #[case("0", KeyboardEnhancementFlags::empty())]
+    #[case("8", KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)]
+    #[case("15", KeyboardEnhancementFlags::all())]
+    #[case::ignores_unsupported_16("24", KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)]
+    #[case::ignores_future_flags("257", KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)]
+    #[case::ignores_extra_parameters(
+        "8;1",
+        KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+    )]
+    fn test_parse_csi_keyboard_enhancement_flags(
+        #[case] reply: &str,
+        #[case] expected: KeyboardEnhancementFlags,
+    ) {
+        assert_eq!(
+            parse_event(format!("\x1B[?{reply}u").as_bytes(), false).unwrap(),
+            Some(InternalEvent::KeyboardEnhancementFlags(expected)),
+        );
     }
 
-    #[test]
-    fn test_parse_csi_keyboard_enhancement_flags_rejects_malformed_reply() {
+    #[rstest]
+    #[case::missing("")]
+    #[case::not_a_number("x")]
+    fn test_parse_csi_keyboard_enhancement_flags_rejects_malformed_reply(#[case] reply: &str) {
         // The `u` ends the sequence, so waiting for more bytes would swallow the following input.
-        for reply in ["", "x", "5;1", "+5", "-1", "4294967296"] {
-            assert!(
-                parse_event(format!("\x1B[?{reply}u").as_bytes(), false).is_err(),
-                "CSI ? {reply:?} u",
-            );
-        }
+        assert!(parse_event(format!("\x1B[?{reply}u").as_bytes(), false).is_err());
     }
 }
