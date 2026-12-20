@@ -2,6 +2,8 @@ use std::{collections::vec_deque::VecDeque, io, time::Duration};
 
 #[cfg(unix)]
 use crate::event::source::unix::UnixInternalEventSource;
+#[cfg(target_os = "wasi")]
+use crate::event::source::wasi::WasiEventSource;
 #[cfg(windows)]
 use crate::event::source::windows::WindowsEventSource;
 #[cfg(feature = "event-stream")]
@@ -23,6 +25,8 @@ impl Default for InternalEventReader {
         let source = WindowsEventSource::new();
         #[cfg(unix)]
         let source = UnixInternalEventSource::new();
+        #[cfg(target_os = "wasi")]
+        let source = WasiEventSource::new();
 
         let source = source.ok().map(|x| Box::new(x) as Box<dyn EventSource>);
 
@@ -149,7 +153,7 @@ mod tests {
     use std::io;
     use std::{collections::VecDeque, time::Duration};
 
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     use super::super::filter::CursorPositionFilter;
     use super::{super::Event, EventSource, Filter, InternalEvent, InternalEventReader};
 
@@ -195,7 +199,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     fn test_poll_returns_true_for_matching_event_in_queue_at_back() {
         let mut reader = InternalEventReader {
             events: vec![
@@ -224,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     fn test_read_returns_matching_event_in_queue_at_back() {
         const CURSOR_EVENT: InternalEvent = InternalEvent::CursorPosition(10, 20);
 
@@ -238,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     fn test_read_does_not_consume_skipped_event() {
         const SKIPPED_EVENT: InternalEvent = InternalEvent::Event(Event::Resize(10, 10));
         const CURSOR_EVENT: InternalEvent = InternalEvent::CursorPosition(10, 20);
@@ -254,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     fn test_try_read_does_not_consume_skipped_event() {
         const SKIPPED_EVENT: InternalEvent = InternalEvent::Event(Event::Resize(10, 10));
         const CURSOR_EVENT: InternalEvent = InternalEvent::CursorPosition(10, 20);
