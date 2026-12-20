@@ -65,14 +65,10 @@ pub(crate) fn parse_event(
                                 b'F' => {
                                     Ok(Some(InternalEvent::Event(Event::Key(KeyCode::End.into()))))
                                 }
-                                // Keypad Enter (VT100 application keypad).
+                                // Keypad Enter in application keypad mode.
                                 b'M' => Ok(Some(InternalEvent::Event(Event::Key(
-                                    KeyEvent::new_with_kind_and_state(
-                                        KeyCode::Enter,
-                                        KeyModifiers::empty(),
-                                        KeyEventKind::Press,
-                                        KeyEventState::KEYPAD,
-                                    ),
+                                    KeyEvent::from(KeyCode::Enter)
+                                        .with_state(KeyEventState::KEYPAD),
                                 )))),
                                 // F1-F4
                                 val @ b'P'..=b'S' => Ok(Some(InternalEvent::Event(Event::Key(
@@ -1065,12 +1061,9 @@ mod tests {
     fn test_parse_ss3_keypad_enter() {
         assert_eq!(
             parse_event(b"\x1BOM", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new_with_kind_and_state(
-                KeyCode::Enter,
-                KeyModifiers::empty(),
-                KeyEventKind::Press,
-                KeyEventState::KEYPAD,
-            )))),
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::from(KeyCode::Enter).with_state(KeyEventState::KEYPAD)
+            ))),
         );
     }
 
