@@ -50,6 +50,8 @@
   `Duration::MAX`. Timeouts over 100 million seconds (about three years) now wait indefinitely.
 - Fix F15 to F20 being reported as F13 to F17 on Unix when the terminal sends them as `CSI 28 ~` to
   `CSI 34 ~`, as macOS Terminal does for Shift+F7 to Shift+F12.
+- Reject a `+` in color strings when deserializing with serde, such as `#+f+f+f` or `ansi_(+5)`.
+  These used to be read as valid colors.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
