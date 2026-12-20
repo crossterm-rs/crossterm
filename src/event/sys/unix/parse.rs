@@ -666,11 +666,13 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
         4 | 8 => KeyCode::End,
         5 => KeyCode::PageUp,
         6 => KeyCode::PageDown,
+        // The numbers for F1 to F20 skip 16, 22, 27 and 30.
+        // https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-VT220-Style-Function-Keys
         v @ 11..=15 => KeyCode::F(v - 10),
         v @ 17..=21 => KeyCode::F(v - 11),
         v @ 23..=26 => KeyCode::F(v - 12),
-        v @ 28..=29 => KeyCode::F(v - 15),
-        v @ 31..=34 => KeyCode::F(v - 17),
+        v @ 28..=29 => KeyCode::F(v - 13),
+        v @ 31..=34 => KeyCode::F(v - 14),
         _ => return Err(could_not_parse_event_error()),
     };
 
@@ -1077,6 +1079,64 @@ mod tests {
         assert_eq!(
             parse_csi_special_key_code(b"\x1B[3~").unwrap(),
             Some(InternalEvent::Event(Event::Key(KeyCode::Delete.into()))),
+        );
+    }
+
+    #[rstest]
+    #[case(b"\x1B[11~", 1)]
+    #[case(b"\x1B[12~", 2)]
+    #[case(b"\x1B[13~", 3)]
+    #[case(b"\x1B[14~", 4)]
+    #[case(b"\x1B[15~", 5)]
+    #[case(b"\x1B[17~", 6)]
+    #[case(b"\x1B[18~", 7)]
+    #[case(b"\x1B[19~", 8)]
+    #[case(b"\x1B[20~", 9)]
+    #[case(b"\x1B[21~", 10)]
+    #[case(b"\x1B[23~", 11)]
+    #[case(b"\x1B[24~", 12)]
+    #[case(b"\x1B[25~", 13)]
+    #[case(b"\x1B[26~", 14)]
+    #[case(b"\x1B[28~", 15)]
+    #[case(b"\x1B[29~", 16)]
+    #[case(b"\x1B[31~", 17)]
+    #[case(b"\x1B[32~", 18)]
+    #[case(b"\x1B[33~", 19)]
+    #[case(b"\x1B[34~", 20)]
+    fn test_parse_csi_function_keys(#[case] sequence: &[u8], #[case] number: u8) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyCode::F(number).into()))),
+        );
+    }
+
+    #[rstest]
+    #[case(1, KeyModifiers::NONE)]
+    #[case(2, KeyModifiers::SHIFT)]
+    #[case(3, KeyModifiers::ALT)]
+    #[case(4, KeyModifiers::SHIFT | KeyModifiers::ALT)]
+    #[case(5, KeyModifiers::CONTROL)]
+    #[case(6, KeyModifiers::SHIFT | KeyModifiers::CONTROL)]
+    #[case(7, KeyModifiers::ALT | KeyModifiers::CONTROL)]
+    #[case(8, KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL)]
+    fn test_parse_csi_function_key_modifiers_and_kind(
+        #[case] mask: u8,
+        #[case] modifiers: KeyModifiers,
+        #[values(
+            ("", KeyEventKind::Press),
+            (":1", KeyEventKind::Press),
+            (":2", KeyEventKind::Repeat),
+            (":3", KeyEventKind::Release)
+        )]
+        (suffix, kind): (&str, KeyEventKind),
+    ) {
+        assert_eq!(
+            parse_event(format!("\x1B[28;{mask}{suffix}~").as_bytes(), false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new_with_kind(
+                KeyCode::F(15),
+                modifiers,
+                kind,
+            )))),
         );
     }
 
