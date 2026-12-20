@@ -118,6 +118,8 @@ impl_is_variant! {
 }
 
 /// Represents a mouse button.
+///
+/// The side buttons are reported only on Unix, in terminals that send them.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, PartialOrd, Ord, PartialEq, Eq, Clone, Copy, Hash)]
 #[non_exhaustive]
@@ -139,6 +141,8 @@ impl_is_variant! {
         Left => is_left,
         Right => is_right,
         Middle => is_middle,
+        X1 => is_x1,
+        X2 => is_x2,
     }
 }
 

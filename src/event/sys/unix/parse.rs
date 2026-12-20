@@ -1380,54 +1380,19 @@ mod tests {
         );
     }
 
-    // X1/X2 (back/forward) buttons are encoded with bit 7 of Cb set,
-    // giving button numbers 8 and 9 instead of a parse error.
-    #[test]
-    fn test_parse_csi_sgr_mouse_x1_x2_buttons() {
+    // Buttons 8 and 9 are sent as 128 and 129, and dragging adds 32.
+    #[rstest]
+    #[case::x1_down(b"\x1B[<128;20;10M", MouseEventKind::Down(MouseButton::X1))]
+    #[case::x1_drag(b"\x1B[<160;20;10M", MouseEventKind::Drag(MouseButton::X1))]
+    #[case::x1_up(b"\x1B[<128;20;10m", MouseEventKind::Up(MouseButton::X1))]
+    #[case::x2_down(b"\x1B[<129;20;10M", MouseEventKind::Down(MouseButton::X2))]
+    #[case::x2_drag(b"\x1B[<161;20;10M", MouseEventKind::Drag(MouseButton::X2))]
+    #[case::x2_up(b"\x1B[<129;20;10m", MouseEventKind::Up(MouseButton::X2))]
+    fn test_parse_csi_sgr_mouse_side_buttons(#[case] bytes: &[u8], #[case] kind: MouseEventKind) {
+        let expected = MouseEvent::new(kind, 19, 9, KeyModifiers::NONE);
         assert_eq!(
-            parse_csi_sgr_mouse(b"\x1B[<128;20;10M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::X1),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
-        );
-        assert_eq!(
-            parse_csi_sgr_mouse(b"\x1B[<128;20;10m").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Up(MouseButton::X1),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
-        );
-        assert_eq!(
-            parse_csi_sgr_mouse(b"\x1B[<129;20;10M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::X2),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
-        );
-        assert_eq!(
-            parse_csi_sgr_mouse(b"\x1B[<129;20;10m").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Up(MouseButton::X2),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
-        );
-        assert_eq!(
-            parse_csi_sgr_mouse(b"\x1B[<160;20;10M").unwrap(),
-            Some(InternalEvent::Event(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Drag(MouseButton::X1),
-                column: 19,
-                row: 9,
-                modifiers: KeyModifiers::empty(),
-            })))
+            parse_csi_sgr_mouse(bytes).unwrap(),
+            Some(InternalEvent::Event(Event::Mouse(expected)))
         );
     }
 
