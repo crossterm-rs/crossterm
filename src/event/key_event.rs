@@ -259,20 +259,10 @@ impl PartialOrd for KeyEvent {
 // Compares the case-normalized events, so that ordering agrees with `PartialEq`.
 impl Ord for KeyEvent {
     fn cmp(&self, other: &KeyEvent) -> Ordering {
-        let KeyEvent {
-            code: lhs_code,
-            modifiers: lhs_modifiers,
-            kind: lhs_kind,
-            state: lhs_state,
-        } = self.normalize_case();
-        let KeyEvent {
-            code: rhs_code,
-            modifiers: rhs_modifiers,
-            kind: rhs_kind,
-            state: rhs_state,
-        } = other.normalize_case();
-        let lhs = (lhs_code, lhs_modifiers, lhs_kind, lhs_state);
-        let rhs = (rhs_code, rhs_modifiers, rhs_kind, rhs_state);
+        let lhs = self.normalize_case();
+        let rhs = other.normalize_case();
+        let lhs = (lhs.code, lhs.modifiers, lhs.kind, lhs.state);
+        let rhs = (rhs.code, rhs.modifiers, rhs.kind, rhs.state);
         lhs.cmp(&rhs)
     }
 }
@@ -294,61 +284,71 @@ impl Hash for KeyEvent {
 
 #[cfg(test)]
 mod tests {
-    use std::cmp::Ordering;
-    use std::collections::BTreeSet;
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
-    use crate::event::Event;
+    use rstest::rstest;
 
     use super::*;
 
+    const UPPER_D: KeyEvent = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE);
+    const LOWER_D: KeyEvent = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
+    const SHIFT_UPPER_D: KeyEvent = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT);
+    const SHIFT_LOWER_D: KeyEvent = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::SHIFT);
+    const CTRL_A: KeyEvent = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    const B: KeyEvent = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE);
+    const ENTER: KeyEvent = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    const SHIFT_ENTER: KeyEvent = KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT);
+    const ENTER_RELEASE: KeyEvent = ENTER.with_kind(KeyEventKind::Release);
+    const KEYPAD_ENTER: KeyEvent = ENTER.with_state(KeyEventState::KEYPAD);
+
     #[test]
     fn test_equality() {
-        let lowercase_d_with_shift = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::SHIFT);
-        let uppercase_d_with_shift = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT);
-        let uppercase_d = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE);
-        assert_eq!(lowercase_d_with_shift, uppercase_d_with_shift);
-        assert_eq!(uppercase_d, uppercase_d_with_shift);
+        assert_eq!(SHIFT_LOWER_D, SHIFT_UPPER_D);
+        assert_eq!(UPPER_D, SHIFT_UPPER_D);
     }
 
     #[test]
     fn test_hash() {
         let lowercase_d_with_shift_hash = {
             let mut hasher = DefaultHasher::new();
-            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::SHIFT).hash(&mut hasher);
+            SHIFT_LOWER_D.hash(&mut hasher);
             hasher.finish()
         };
         let uppercase_d_with_shift_hash = {
             let mut hasher = DefaultHasher::new();
-            KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT).hash(&mut hasher);
+            SHIFT_UPPER_D.hash(&mut hasher);
             hasher.finish()
         };
         let uppercase_d_hash = {
             let mut hasher = DefaultHasher::new();
-            KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE).hash(&mut hasher);
+            UPPER_D.hash(&mut hasher);
             hasher.finish()
         };
         assert_eq!(lowercase_d_with_shift_hash, uppercase_d_with_shift_hash);
         assert_eq!(uppercase_d_hash, uppercase_d_with_shift_hash);
     }
 
-    #[test]
-    fn test_ordering_matches_equality() {
-        let lowercase_d_with_shift = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::SHIFT);
-        let uppercase_d_with_shift = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT);
-        let uppercase_d = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE);
-        let events = [lowercase_d_with_shift, uppercase_d_with_shift, uppercase_d];
-        for lhs in events {
-            for rhs in events {
-                assert_eq!(lhs.cmp(&rhs), Ordering::Equal, "{lhs:?} vs {rhs:?}");
-                assert_eq!(lhs.partial_cmp(&rhs), Some(Ordering::Equal));
-                assert_eq!(Event::Key(lhs).cmp(&Event::Key(rhs)), Ordering::Equal);
-            }
-        }
+    #[rstest]
+    #[case(UPPER_D, SHIFT_UPPER_D)]
+    #[case(UPPER_D, SHIFT_LOWER_D)]
+    #[case(SHIFT_UPPER_D, SHIFT_LOWER_D)]
+    fn equal_key_events_order_as_equal(#[case] lhs: KeyEvent, #[case] rhs: KeyEvent) {
+        assert_eq!(lhs, rhs);
+        assert_eq!(lhs.cmp(&rhs), Ordering::Equal);
+        assert_eq!(lhs.partial_cmp(&rhs), Some(Ordering::Equal));
+    }
 
-        let bindings = BTreeSet::from([uppercase_d]);
-        assert!(bindings.contains(&uppercase_d_with_shift));
+    #[rstest]
+    #[case::case_without_shift(UPPER_D, LOWER_D)]
+    #[case::code_before_modifiers(CTRL_A, B)]
+    #[case::modifiers_before_kind(ENTER_RELEASE, SHIFT_ENTER)]
+    #[case::kind_before_state(KEYPAD_ENTER, ENTER_RELEASE)]
+    #[case::state_last(ENTER, KEYPAD_ENTER)]
+    fn different_key_events_order_by_field(#[case] lesser: KeyEvent, #[case] greater: KeyEvent) {
+        assert_ne!(lesser, greater);
+        assert_eq!(lesser.cmp(&greater), Ordering::Less);
+        assert_eq!(greater.cmp(&lesser), Ordering::Greater);
     }
 
     #[test]
