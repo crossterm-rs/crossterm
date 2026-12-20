@@ -35,6 +35,8 @@
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
+- Implement `Ord` for `Event` and the types it contains, so they can be used as `BTreeMap` and
+  `BTreeSet` keys (#951).
 
 ## Changed ⚙️
 
@@ -79,6 +81,8 @@
   resetting it. `PrintStyledContent` (and therefore `Display` for
   `StyledContent`) reset the foreground instead of the underline color,
   so the underline color leaked into the following text.
+- Fix `KeyEvent` ordering disagreeing with its equality. `Char('D')`, `Char('D')` with `SHIFT` and
+  `Char('d')` with `SHIFT` are equal, but `partial_cmp` and `<` ordered them apart (#1159).
 
 # Version 0.29
 
