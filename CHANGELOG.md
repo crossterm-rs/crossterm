@@ -42,8 +42,8 @@
 
 ## Fixed 🐛
 
-- Fix `event::poll` and `event::read` failing with `EINVAL` on macOS when given a timeout
-  longer than 100 million seconds, such as `Duration::MAX`. Such timeouts now wait indefinitely.
+- Fix `event::poll` failing with `EINVAL` on macOS when given a very long timeout, such as
+  `Duration::MAX`. Timeouts over 100 million seconds (about three years) now wait indefinitely.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,

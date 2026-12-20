@@ -7,13 +7,16 @@ pub struct PollTimeout {
     start: Instant,
 }
 
-/// Longest timeout handed to the OS. On macOS, `kevent` rejects timeouts above
-/// 100 million seconds (such as `Duration::MAX`) with `EINVAL`.
-/// Longer timeouts (over three years) are treated as "no timeout".
+/// Longest timeout handed to the OS. Longer ones (over three years) are treated as "no timeout".
+///
+/// macOS rejects long timeouts with `EINVAL`: `select` (used by `use-dev-tty`) above 100 million
+/// seconds, and `kevent` (used by mio) above `i32::MAX` seconds.
 const MAX_TIMEOUT: Duration = Duration::from_secs(100_000_000);
 
 impl PollTimeout {
     /// Constructs a new `PollTimeout` with the given optional `Duration`.
+    ///
+    /// A timeout longer than [`MAX_TIMEOUT`] is stored as `None`, so it never elapses.
     pub fn new(timeout: Option<Duration>) -> PollTimeout {
         PollTimeout {
             timeout: timeout.filter(|timeout| *timeout <= MAX_TIMEOUT),
@@ -23,7 +26,7 @@ impl PollTimeout {
 
     /// Returns whether the timeout has elapsed.
     ///
-    /// It always returns `false` if the initial timeout was set to `None`.
+    /// It always returns `false` if the initial timeout was `None` or longer than [`MAX_TIMEOUT`].
     pub fn elapsed(&self) -> bool {
         self.timeout
             .map(|timeout| self.start.elapsed() >= timeout)
@@ -31,6 +34,8 @@ impl PollTimeout {
     }
 
     /// Returns the timeout leftover (initial timeout duration - elapsed duration).
+    ///
+    /// It always returns `None` if the initial timeout was `None` or longer than [`MAX_TIMEOUT`].
     pub fn leftover(&self) -> Option<Duration> {
         self.timeout.map(|timeout| {
             let elapsed = self.start.elapsed();

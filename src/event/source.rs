@@ -16,7 +16,8 @@ pub(crate) trait EventSource: Sync + Send {
     /// # Arguments
     ///
     /// * `timeout` - `None` block indefinitely until an event is available, `Some(duration)` blocks
-    ///   for the given timeout
+    ///   for the given timeout, or indefinitely if it is too long for
+    ///   [`PollTimeout`](super::timeout::PollTimeout)
     ///
     /// Returns `Ok(None)` if there's no event available and timeout expires.
     fn try_read(&mut self, timeout: Option<Duration>) -> io::Result<Option<InternalEvent>>;
