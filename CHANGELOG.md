@@ -44,8 +44,8 @@
 
 ## Fixed 🐛
 
-- Accept alternate key codes in functional-key reports such as iTerm2's
-  `CSI 11:0:0;2~` (Shift-F1), preserving modifiers and press/repeat/release events.
+- Fix Shift+F1 to Shift+F12 and Shift+Delete being dropped on Unix in iTerm2 when
+  `KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS` is enabled.
 - Fix `event::poll` failing with `EINVAL` on macOS when given a very long timeout, such as
   `Duration::MAX`. Timeouts over 100 million seconds (about three years) now wait indefinitely.
 - Fix F15 to F20 being reported as F13 to F17 on Unix when the terminal sends them as `CSI 28 ~` to

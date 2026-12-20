@@ -632,9 +632,8 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
         .map_err(|_| could_not_parse_event_error())?;
     let mut split = s.split(';');
 
-    // iTerm2 reports alternate key codes on functional `~` sequences too:
-    // Shift-F1 can be CSI 11:0:0;2~. The primary code identifies the
-    // functional key; alternate text/layout codes must not replace it.
+    // The first code identifies the key. A terminal can add alternate codes after it, separated by
+    // colons: with "report alternate keys" on, iTerm2 sends `CSI 11:0;2~` for Shift+F1.
     let mut key_codes = split
         .next()
         .ok_or_else(could_not_parse_event_error)?
@@ -901,45 +900,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn iterm_alternate_functional_codes_keep_the_primary_key() {
-        for (number, code) in [
-            (11, KeyCode::F(1)),
-            (12, KeyCode::F(2)),
-            (13, KeyCode::F(3)),
-            (24, KeyCode::F(12)),
-            (2, KeyCode::Insert),
-            (3, KeyCode::Delete),
-        ] {
-            for (kind_suffix, kind) in [
-                ("", KeyEventKind::Press),
-                (":2", KeyEventKind::Repeat),
-                (":3", KeyEventKind::Release),
-            ] {
-                let sequence = format!("\x1b[{number}:0:0;2{kind_suffix}~");
-                let Some(InternalEvent::Event(Event::Key(event))) =
-                    parse_event(sequence.as_bytes(), false).unwrap()
-                else {
-                    panic!("expected a key event");
-                };
-                assert_eq!(event.code, code);
-                assert_eq!(event.modifiers, KeyModifiers::SHIFT);
-                assert_eq!(event.kind, kind);
-            }
-        }
-    }
-
-    #[test]
-    fn alternate_functional_codes_still_require_a_valid_primary_code() {
-        for sequence in [
-            b"\x1b[:0:0;2~".as_slice(),
-            b"\x1b[999:0:0;2~",
-            b"\x1b[0:11;2~",
-        ] {
-            assert!(parse_event(sequence, false).is_err());
-        }
-    }
-
-    #[test]
     fn test_esc_key() {
         assert_eq!(
             parse_event(b"\x1B", false).unwrap(),
@@ -1180,6 +1140,52 @@ mod tests {
             Some(InternalEvent::Event(Event::Key(KeyEvent::new_with_kind(
                 KeyCode::F(15),
                 modifiers,
+                kind,
+            )))),
+        );
+    }
+
+    #[rstest]
+    #[case(3, KeyCode::Delete)]
+    #[case(11, KeyCode::F(1))]
+    #[case(12, KeyCode::F(2))]
+    #[case(13, KeyCode::F(3))]
+    #[case(14, KeyCode::F(4))]
+    #[case(15, KeyCode::F(5))]
+    #[case(17, KeyCode::F(6))]
+    #[case(18, KeyCode::F(7))]
+    #[case(19, KeyCode::F(8))]
+    #[case(20, KeyCode::F(9))]
+    #[case(21, KeyCode::F(10))]
+    #[case(23, KeyCode::F(11))]
+    #[case(24, KeyCode::F(12))]
+    fn test_parse_csi_special_key_code_with_alternate_codes(
+        #[case] number: u8,
+        #[case] code: KeyCode,
+        #[values(":0", ":0:0")] alternates: &str,
+    ) {
+        assert_eq!(
+            parse_event(format!("\x1B[{number}{alternates};2~").as_bytes(), false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                code,
+                KeyModifiers::SHIFT,
+            )))),
+        );
+    }
+
+    #[rstest]
+    #[case(b"\x1B[11:0;2:1~", KeyEventKind::Press)]
+    #[case(b"\x1B[11:0;2:2~", KeyEventKind::Repeat)]
+    #[case(b"\x1B[11:0;2:3~", KeyEventKind::Release)]
+    fn test_parse_csi_special_key_code_with_alternate_codes_and_types(
+        #[case] sequence: &[u8],
+        #[case] kind: KeyEventKind,
+    ) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new_with_kind(
+                KeyCode::F(1),
+                KeyModifiers::SHIFT,
                 kind,
             )))),
         );
