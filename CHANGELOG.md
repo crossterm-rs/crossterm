@@ -46,7 +46,8 @@
 
 - Fix `event::poll` failing with `EINVAL` on macOS when given a very long timeout, such as
   `Duration::MAX`. Timeouts over 100 million seconds (about three years) now wait indefinitely.
-- Fix Unix CSI `~` sequences for F15–F20 decoding as lower-numbered function keys.
+- Fix F15 to F20 being reported as F13 to F17 on Unix when the terminal sends them as `CSI 28 ~` to
+  `CSI 34 ~`, as macOS Terminal does for Shift+F7 to Shift+F12.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
