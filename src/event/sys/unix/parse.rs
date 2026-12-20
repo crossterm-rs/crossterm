@@ -65,6 +65,11 @@ pub(crate) fn parse_event(
                                 b'F' => {
                                     Ok(Some(InternalEvent::Event(Event::Key(KeyCode::End.into()))))
                                 }
+                                // Keypad Enter in application keypad mode.
+                                b'M' => Ok(Some(InternalEvent::Event(Event::Key(
+                                    KeyEvent::from(KeyCode::Enter)
+                                        .with_state(KeyEventState::KEYPAD),
+                                )))),
                                 // F1-F4
                                 val @ b'P'..=b'S' => Ok(Some(InternalEvent::Event(Event::Key(
                                     KeyCode::F(1 + val - b'P').into(),
@@ -1049,6 +1054,16 @@ mod tests {
         assert_eq!(
             parse_event(b"\t", false).unwrap(),
             Some(InternalEvent::Event(Event::Key(KeyCode::Tab.into()))),
+        );
+    }
+
+    #[test]
+    fn test_parse_ss3_keypad_enter() {
+        assert_eq!(
+            parse_event(b"\x1BOM", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::from(KeyCode::Enter).with_state(KeyEventState::KEYPAD)
+            ))),
         );
     }
 
