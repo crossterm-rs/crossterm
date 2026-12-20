@@ -119,14 +119,14 @@ pub fn query_keyboard_enhancement_flags() -> io::Result<Option<KeyboardEnhanceme
 fn query_keyboard_enhancement_flags_nonraw() -> io::Result<Option<KeyboardEnhancementFlags>> {
     enable_raw_mode()?;
     let flags = query_keyboard_enhancement_flags_raw();
-    disable_raw_mode()?;
-    flags
+    let restored = disable_raw_mode();
+    flags.and_then(|flags| restored.map(|()| flags))
 }
 
 #[cfg(feature = "events")]
 fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhancementFlags>> {
     use crate::event::{
-        filter::{KeyboardEnhancementFlagsFilter, PrimaryDeviceAttributesFilter},
+        filter::KeyboardEnhancementFlagsFilter,
         internal::{self, InternalEvent},
     };
     use std::io::Write;
@@ -164,8 +164,8 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
             Ok(true) => {
                 match internal::read(&KeyboardEnhancementFlagsFilter) {
                     Ok(InternalEvent::KeyboardEnhancementFlags(current_flags)) => {
-                        // Flush the PrimaryDeviceAttributes out of the event queue.
-                        internal::read(&PrimaryDeviceAttributesFilter).ok();
+                        // Flush DA1 if the terminal sent it. Do not block forever when it did not.
+                        flush_primary_device_attributes(Duration::from_millis(2000));
                         return Ok(Some(current_flags));
                     }
                     _ => return Ok(None),
@@ -176,8 +176,22 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
                     "The keyboard enhancement status could not be read within a normal duration",
                 ));
             }
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Err(error),
             Err(_) => {}
         }
+    }
+}
+
+/// Drain a Primary Device Attributes reply if it is already queued or arrives soon.
+///
+/// `internal::read` waits indefinitely, so a terminal that answers `CSI ? u` but never
+/// answers `CSI c` would hang here. Bound the wait to the same timeout as the flags probe.
+#[cfg(feature = "events")]
+fn flush_primary_device_attributes(timeout: std::time::Duration) {
+    use crate::event::{filter::PrimaryDeviceAttributesFilter, internal};
+
+    if let Ok(true) = internal::poll(Some(timeout), &PrimaryDeviceAttributesFilter) {
+        let _ = internal::read(&PrimaryDeviceAttributesFilter);
     }
 }
 
@@ -397,6 +411,86 @@ mod tests {
         assert!(crate::terminal::window_size().is_err());
 
         println!("terminal size checked");
+    }
+
+    /// The child has no /dev/tty, so it writes the query to stdout.
+    #[test]
+    #[cfg(feature = "events")]
+    fn keyboard_enhancement_query_returns_without_da1_or_on_hangup() {
+        use std::io::{Read, Write};
+
+        for hangup in [false, true] {
+            let (pty, terminal) = terminal_with_size();
+            rustix::io::fcntl_setfd(&pty, rustix::io::FdFlags::CLOEXEC).unwrap();
+            let test_name = "terminal::sys::unix::tests::check_keyboard_enhancement_query";
+            let mut child = child_test(test_name);
+            child
+                .arg("--nocapture")
+                .env(
+                    "CROSSTERM_TEST_PROBE_HANGUP",
+                    if hangup { "1" } else { "0" },
+                )
+                .stdin(Stdio::from(terminal))
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            detach_controlling_terminal(&mut child);
+            let mut child = child.spawn().unwrap();
+
+            let mut stdout = child.stdout.take().unwrap();
+            let mut output = Vec::new();
+            while !output.ends_with(b"\x1B[?u\x1B[c") {
+                let mut byte = [0];
+                stdout.read_exact(&mut byte).unwrap();
+                output.push(byte[0]);
+            }
+            let mut pty = Some(File::from(pty));
+            if hangup {
+                drop(pty.take());
+            } else {
+                pty.as_mut().unwrap().write_all(b"\x1B[?0u").unwrap();
+            }
+            stdout.read_to_end(&mut output).unwrap();
+            let result = child.wait_with_output().unwrap();
+            let diagnostics = String::from_utf8_lossy(&output);
+            assert!(
+                result.status.success(),
+                "{diagnostics}\n{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert!(
+                diagnostics.contains("keyboard enhancement query checked"),
+                "{diagnostics}"
+            );
+        }
+    }
+
+    /// Run the query on a thread, so that a query that never returns fails the test instead of
+    /// hanging it. Runs only in the isolated child.
+    #[test]
+    #[cfg(feature = "events")]
+    #[ignore = "launched by keyboard_enhancement_query_returns_without_da1_or_on_hangup"]
+    fn check_keyboard_enhancement_query() {
+        assert_no_controlling_terminal();
+
+        let hangup = std::env::var("CROSSTERM_TEST_PROBE_HANGUP").as_deref() == Ok("1");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            assert!(!crate::event::poll(std::time::Duration::ZERO).unwrap());
+            sender.send(crate::terminal::supports_keyboard_enhancement())
+        });
+        let result = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the query must finish without waiting for DA1");
+        if hangup {
+            assert_eq!(
+                result.unwrap_err().kind(),
+                std::io::ErrorKind::UnexpectedEof
+            );
+        } else {
+            assert!(result.unwrap());
+        }
+
+        println!("keyboard enhancement query checked");
     }
 
     // Launch only the named assertion test in this same binary. It is ignored during normal runs

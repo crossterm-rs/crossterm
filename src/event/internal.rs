@@ -26,6 +26,8 @@ fn try_lock_event_reader_for(
 }
 
 /// Polls to check if there are any `InternalEvent`s that can be read within the given duration.
+///
+/// `None` waits until an event is available, and so does a timeout too long for [`PollTimeout`].
 pub(crate) fn poll<F>(timeout: Option<Duration>, filter: &F) -> std::io::Result<bool>
 where
     F: Filter,
@@ -36,7 +38,7 @@ where
             Some(reader) => reader,
             None => return Ok(false),
         };
-        (reader, poll_timeout.leftover())
+        (reader, poll_timeout.leftover().or(Some(timeout)))
     } else {
         (lock_event_reader(), None)
     };

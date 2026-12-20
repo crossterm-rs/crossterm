@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
 use bitflags::bitflags;
@@ -50,8 +51,30 @@ bitflags! {
 ///
 /// Build one with [`KeyEvent::new`] and the `with_*` methods. More fields may be added in minor
 /// releases, so struct literals and exhaustive patterns are not available outside crossterm.
+///
+/// # Keys that terminals can't tell apart
+///
+/// On Unix, many terminals send the same bytes for different keys. crossterm then reports only one
+/// of them:
+///
+/// | Keys pressed                     | Reported as            |
+/// | -------------------------------- | ---------------------- |
+/// | Ctrl+`0`, Ctrl+`1`, Ctrl+`9`     | `0`, `1`, `9`          |
+/// | Ctrl+`2`, Ctrl+Space             | Ctrl+Space             |
+/// | Ctrl+`3`, Ctrl+`[`, Esc          | [`KeyCode::Esc`]       |
+/// | Ctrl+`4`, Ctrl+`\`               | Ctrl+`\`               |
+/// | Ctrl+`5`, Ctrl+`]`               | Ctrl+`]`               |
+/// | Ctrl+`6`, Ctrl+`^`               | Ctrl+`^`               |
+/// | Ctrl+`7`, Ctrl+`/`, Ctrl+`_`     | Ctrl+`_`               |
+/// | Ctrl+`8`, Backspace              | [`KeyCode::Backspace`] |
+/// | Ctrl+`i`, Tab                    | [`KeyCode::Tab`]       |
+/// | Ctrl+`m`, Enter                  | [`KeyCode::Enter`]     |
+///
+/// The exact keys depend on the terminal, and some terminals send nothing for some of them. To tell
+/// them apart, enable [`KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES`] with
+/// [`PushKeyboardEnhancementFlags`] in terminals that support it.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[derive(Debug, PartialOrd, Ord, Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct KeyEvent {
     /// The key itself.
@@ -227,6 +250,23 @@ impl PartialEq for KeyEvent {
 
 impl Eq for KeyEvent {}
 
+impl PartialOrd for KeyEvent {
+    fn partial_cmp(&self, other: &KeyEvent) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+// Compares the case-normalized events, so that ordering agrees with `PartialEq`.
+impl Ord for KeyEvent {
+    fn cmp(&self, other: &KeyEvent) -> Ordering {
+        let lhs = self.normalize_case();
+        let rhs = other.normalize_case();
+        let lhs = (lhs.code, lhs.modifiers, lhs.kind, lhs.state);
+        let rhs = (rhs.code, rhs.modifiers, rhs.kind, rhs.state);
+        lhs.cmp(&rhs)
+    }
+}
+
 impl Hash for KeyEvent {
     fn hash<H: Hasher>(&self, hash_state: &mut H) {
         let KeyEvent {
@@ -247,36 +287,68 @@ mod tests {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
+    use rstest::rstest;
+
     use super::*;
+
+    const UPPER_D: KeyEvent = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE);
+    const LOWER_D: KeyEvent = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
+    const SHIFT_UPPER_D: KeyEvent = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT);
+    const SHIFT_LOWER_D: KeyEvent = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::SHIFT);
+    const CTRL_A: KeyEvent = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    const B: KeyEvent = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE);
+    const ENTER: KeyEvent = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    const SHIFT_ENTER: KeyEvent = KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT);
+    const ENTER_RELEASE: KeyEvent = ENTER.with_kind(KeyEventKind::Release);
+    const KEYPAD_ENTER: KeyEvent = ENTER.with_state(KeyEventState::KEYPAD);
 
     #[test]
     fn test_equality() {
-        let lowercase_d_with_shift = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::SHIFT);
-        let uppercase_d_with_shift = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT);
-        let uppercase_d = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE);
-        assert_eq!(lowercase_d_with_shift, uppercase_d_with_shift);
-        assert_eq!(uppercase_d, uppercase_d_with_shift);
+        assert_eq!(SHIFT_LOWER_D, SHIFT_UPPER_D);
+        assert_eq!(UPPER_D, SHIFT_UPPER_D);
     }
 
     #[test]
     fn test_hash() {
         let lowercase_d_with_shift_hash = {
             let mut hasher = DefaultHasher::new();
-            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::SHIFT).hash(&mut hasher);
+            SHIFT_LOWER_D.hash(&mut hasher);
             hasher.finish()
         };
         let uppercase_d_with_shift_hash = {
             let mut hasher = DefaultHasher::new();
-            KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT).hash(&mut hasher);
+            SHIFT_UPPER_D.hash(&mut hasher);
             hasher.finish()
         };
         let uppercase_d_hash = {
             let mut hasher = DefaultHasher::new();
-            KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE).hash(&mut hasher);
+            UPPER_D.hash(&mut hasher);
             hasher.finish()
         };
         assert_eq!(lowercase_d_with_shift_hash, uppercase_d_with_shift_hash);
         assert_eq!(uppercase_d_hash, uppercase_d_with_shift_hash);
+    }
+
+    #[rstest]
+    #[case(UPPER_D, SHIFT_UPPER_D)]
+    #[case(UPPER_D, SHIFT_LOWER_D)]
+    #[case(SHIFT_UPPER_D, SHIFT_LOWER_D)]
+    fn equal_key_events_order_as_equal(#[case] lhs: KeyEvent, #[case] rhs: KeyEvent) {
+        assert_eq!(lhs, rhs);
+        assert_eq!(lhs.cmp(&rhs), Ordering::Equal);
+        assert_eq!(lhs.partial_cmp(&rhs), Some(Ordering::Equal));
+    }
+
+    #[rstest]
+    #[case::case_without_shift(UPPER_D, LOWER_D)]
+    #[case::code_before_modifiers(CTRL_A, B)]
+    #[case::modifiers_before_kind(ENTER_RELEASE, SHIFT_ENTER)]
+    #[case::kind_before_state(KEYPAD_ENTER, ENTER_RELEASE)]
+    #[case::state_last(ENTER, KEYPAD_ENTER)]
+    fn different_key_events_order_by_field(#[case] lesser: KeyEvent, #[case] greater: KeyEvent) {
+        assert_ne!(lesser, greater);
+        assert_eq!(lesser.cmp(&greater), Ordering::Less);
+        assert_eq!(greater.cmp(&lesser), Ordering::Greater);
     }
 
     #[test]

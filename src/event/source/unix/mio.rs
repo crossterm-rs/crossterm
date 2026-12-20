@@ -155,7 +155,15 @@ impl EventSource for UnixInternalEventSource {
                                 retried_at_deadline |= elapsed;
                             }
                             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                            Err(error) => return Err(error),
+                            Err(error) => {
+                                #[cfg(target_os = "linux")]
+                                let error = super::hangup::input_error(
+                                    &self.tty_fd,
+                                    error,
+                                    event.is_read_closed(),
+                                );
+                                return Err(error);
+                            }
                         }
                         if let Some(event) = self.parser.next() {
                             return Ok(Some(event));

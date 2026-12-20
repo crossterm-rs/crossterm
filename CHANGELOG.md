@@ -23,6 +23,11 @@
   outside crossterm can no longer build them with struct literals or destructure them without
   `..`. Use `KeyEvent::new` with `with_kind`/`with_state`, or `MouseEvent::new`. This lets later
   releases add fields such as the base layout key (#1074) and pixel coordinates (#873).
+- Report the control bytes `0x1C` to `0x1F` on Unix as Ctrl+`\`, Ctrl+`]`, Ctrl+`^` and Ctrl+`_`
+  instead of Ctrl+`4` to Ctrl+`7` (#1015). Many terminals send the same bytes for Ctrl+`4` to
+  Ctrl+`7`, and `0x1F` for Ctrl+`/`, so those keys are now reported as the punctuation too, unless
+  the terminal uses the kitty keyboard protocol. Update shortcuts that match the digits, or match
+  both if you also support older crossterm versions.
 
 ## Added ⭐
 
@@ -30,6 +35,8 @@
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
+- Implement `Ord` for `Event` and the types it contains, so they can be used as `BTreeMap` and
+  `BTreeSet` keys (#951).
 
 ## Changed ⚙️
 
@@ -37,9 +44,16 @@
 
 ## Fixed 🐛
 
-- Return an error instead of spinning or hanging when the tty is gone.
-- Surface dead-tty errors through the async `EventStream` instead of discarding them in
-  the background wake task, which left `event-stream` consumers stalled.
+- Report terminal hangup as `UnexpectedEof`, including Linux PTY reads that return `EIO`
+  while the terminal is closing. `EventStream` reports EOF once and then ends.
+- Fix Shift+F1 to Shift+F12 and Shift+Delete being dropped on Unix in iTerm2 when
+  `KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS` is enabled.
+- Fix `event::poll` failing with `EINVAL` on macOS when given a very long timeout, such as
+  `Duration::MAX`. Timeouts over 100 million seconds (about three years) now wait indefinitely.
+- Fix F15 to F20 being reported as F13 to F17 on Unix when the terminal sends them as `CSI 28 ~` to
+  `CSI 34 ~`, as macOS Terminal does for Shift+F7 to Shift+F12.
+- Reject a `+` in color strings when deserializing with serde, such as `#+f+f+f` or `ansi_(+5)`.
+  These used to be read as valid colors.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
@@ -71,6 +85,19 @@
   as it does on some keyboard layouts.
 - Fix Escape being dropped on Windows when it starts a terminal reply or an escape sequence that
   ConPTY passes through, such as `ESC[13;2u`. It is now reported as `KeyCode::Esc`.
+- Fix modified keys such as Ctrl+Enter and Shift+Enter being dropped on Unix when the terminal sends
+  them in xterm's `modifyOtherKeys` format, as Ghostty does by default and tmux does with
+  `extended-keys always` (#1180).
+- Fix styled content with an underline color but no text attributes not
+  resetting it. `PrintStyledContent` (and therefore `Display` for
+  `StyledContent`) reset the foreground instead of the underline color,
+  so the underline color leaked into the following text.
+- Fix `KeyEvent` ordering disagreeing with its equality. `Char('D')`, `Char('D')` with `SHIFT` and
+  `Char('d')` with `SHIFT` are equal, but `partial_cmp` and `<` ordered them apart (#1159).
+- Fix `supports_keyboard_enhancement` hanging on Unix when the terminal answers the keyboard query but
+  not the device attributes query sent with it (#1133).
+- Fix keypad Enter being dropped on Unix when the terminal is in application keypad mode. It is now
+  `KeyCode::Enter` with `KeyEventState::KEYPAD` (#1141).
 
 # Version 0.29
 

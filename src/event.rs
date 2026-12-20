@@ -205,7 +205,19 @@ use std::hash::Hash;
 ///
 /// # Arguments
 ///
-/// * `timeout` - maximum waiting time for event availability
+/// * `timeout` - maximum waiting time for event availability. See [Long
+///   timeouts](#long-timeouts) for durations over three years, such as [`Duration::MAX`].
+///
+/// # Long timeouts
+///
+/// A timeout longer than 100 million seconds (about three years) never expires: `poll` waits until
+/// an event is available. This is because macOS rejects longer timeouts with an "Invalid argument"
+/// error instead of waiting. The exact limit depends on the system call, so crossterm uses the
+/// lowest one, and applies it on every platform so that `poll` behaves the same everywhere.
+///
+/// This makes [`Duration::MAX`] a way to say "no timeout", which is useful when the timeout is
+/// computed and there is sometimes nothing else to wait for. If you never need a timeout, call
+/// [`read()`] without calling `poll` first.
 ///
 /// # Examples
 ///
@@ -233,6 +245,25 @@ use std::hash::Hash;
 ///     // Wait for an `Event` availability for 100ms. It returns immediately
 ///     // if an `Event` is/becomes available.
 ///     poll(Duration::from_millis(100))
+/// }
+/// ```
+///
+/// Wait until a deadline, or until an event is available if there is no deadline:
+///
+/// ```no_run
+/// use std::{
+///     io,
+///     time::{Duration, Instant},
+/// };
+///
+/// use crossterm::event::poll;
+///
+/// fn wait_for_event(deadline: Option<Instant>) -> io::Result<bool> {
+///     let timeout = match deadline {
+///         Some(deadline) => deadline.saturating_duration_since(Instant::now()),
+///         None => Duration::MAX,
+///     };
+///     poll(timeout)
 /// }
 /// ```
 pub fn poll(timeout: Duration) -> std::io::Result<bool> {

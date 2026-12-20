@@ -30,7 +30,7 @@ default = ["bracketed-paste", "events"]
 bracketed-paste = []
 
 ## Enables reading input/events from the system using the [`event`] module.
-events = ["dep:mio", "dep:signal-hook", "dep:signal-hook-mio"]
+events = ["dep:mio", "dep:signal-hook", "dep:signal-hook-mio", "rustix/event", "rustix/fs"]
 
 #! ### Optional Features
 

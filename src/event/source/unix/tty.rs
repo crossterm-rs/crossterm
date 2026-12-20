@@ -163,12 +163,20 @@ impl EventSource for UnixInternalEventSource {
             let closed = fds[0].revents & (POLLERR | POLLHUP) != 0;
             if fds[0].revents & POLLIN != 0 {
                 loop {
-                    match read_complete(&self.tty, &mut self.tty_buffer)? {
+                    let read = read_complete(&self.tty, &mut self.tty_buffer);
+                    #[cfg(target_os = "linux")]
+                    let read = read.map_err(|error| {
+                        super::hangup::input_error(&self.tty, error, fds[0].revents & POLLHUP != 0)
+                    });
+                    match read? {
                         Some(0) => {
                             let eof = closed || !rustix::termios::isatty(&self.tty);
                             #[cfg(target_os = "macos")]
                             let eof = eof || macos_stdin_hung_up(&self.tty)?;
                             if eof {
+                                #[cfg(target_os = "linux")]
+                                return Err(super::hangup::closed_input(&self.tty));
+                                #[cfg(not(target_os = "linux"))]
                                 return Err(io::ErrorKind::UnexpectedEof.into());
                             }
                             break;
@@ -187,6 +195,9 @@ impl EventSource for UnixInternalEventSource {
                 }
             }
             if closed {
+                #[cfg(target_os = "linux")]
+                return Err(super::hangup::closed_input(&self.tty));
+                #[cfg(not(target_os = "linux"))]
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
             if fds[1].revents & POLLIN != 0 {
