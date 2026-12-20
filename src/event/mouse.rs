@@ -130,10 +130,12 @@ pub enum MouseButton {
     Right,
     /// Middle mouse button.
     Middle,
-    /// The first extra ("back") mouse button.
-    X1,
-    /// The second extra ("forward") mouse button.
-    X2,
+    /// Back button, on the side of some mice. Also called X1 or button 8.
+    #[doc(alias = "X1")]
+    Back,
+    /// Forward button, on the side of some mice. Also called X2 or button 9.
+    #[doc(alias = "X2")]
+    Forward,
 }
 
 impl_is_variant! {
@@ -141,8 +143,8 @@ impl_is_variant! {
         Left => is_left,
         Right => is_right,
         Middle => is_middle,
-        X1 => is_x1,
-        X2 => is_x2,
+        Back => is_back,
+        Forward => is_forward,
     }
 }
 

@@ -799,13 +799,13 @@ fn parse_cb(cb: u8) -> io::Result<(MouseEventKind, KeyModifiers)> {
         (0, false) => MouseEventKind::Down(MouseButton::Left),
         (1, false) => MouseEventKind::Down(MouseButton::Middle),
         (2, false) => MouseEventKind::Down(MouseButton::Right),
-        (8, false) => MouseEventKind::Down(MouseButton::X1),
-        (9, false) => MouseEventKind::Down(MouseButton::X2),
+        (8, false) => MouseEventKind::Down(MouseButton::Back),
+        (9, false) => MouseEventKind::Down(MouseButton::Forward),
         (0, true) => MouseEventKind::Drag(MouseButton::Left),
         (1, true) => MouseEventKind::Drag(MouseButton::Middle),
         (2, true) => MouseEventKind::Drag(MouseButton::Right),
-        (8, true) => MouseEventKind::Drag(MouseButton::X1),
-        (9, true) => MouseEventKind::Drag(MouseButton::X2),
+        (8, true) => MouseEventKind::Drag(MouseButton::Back),
+        (9, true) => MouseEventKind::Drag(MouseButton::Forward),
         (3, false) => MouseEventKind::Up(MouseButton::Left),
         (3, true) | (4, true) | (5, true) => MouseEventKind::Moved,
         (4, false) => MouseEventKind::ScrollUp,
@@ -1382,12 +1382,12 @@ mod tests {
 
     // Buttons 8 and 9 are sent as 128 and 129, and dragging adds 32.
     #[rstest]
-    #[case::x1_down(b"\x1B[<128;20;10M", MouseEventKind::Down(MouseButton::X1))]
-    #[case::x1_drag(b"\x1B[<160;20;10M", MouseEventKind::Drag(MouseButton::X1))]
-    #[case::x1_up(b"\x1B[<128;20;10m", MouseEventKind::Up(MouseButton::X1))]
-    #[case::x2_down(b"\x1B[<129;20;10M", MouseEventKind::Down(MouseButton::X2))]
-    #[case::x2_drag(b"\x1B[<161;20;10M", MouseEventKind::Drag(MouseButton::X2))]
-    #[case::x2_up(b"\x1B[<129;20;10m", MouseEventKind::Up(MouseButton::X2))]
+    #[case::back_down(b"\x1B[<128;20;10M", MouseEventKind::Down(MouseButton::Back))]
+    #[case::back_drag(b"\x1B[<160;20;10M", MouseEventKind::Drag(MouseButton::Back))]
+    #[case::back_up(b"\x1B[<128;20;10m", MouseEventKind::Up(MouseButton::Back))]
+    #[case::forward_down(b"\x1B[<129;20;10M", MouseEventKind::Down(MouseButton::Forward))]
+    #[case::forward_drag(b"\x1B[<161;20;10M", MouseEventKind::Drag(MouseButton::Forward))]
+    #[case::forward_up(b"\x1B[<129;20;10m", MouseEventKind::Up(MouseButton::Forward))]
     fn test_parse_csi_sgr_mouse_side_buttons(#[case] bytes: &[u8], #[case] kind: MouseEventKind) {
         let expected = MouseEvent::new(kind, 19, 9, KeyModifiers::NONE);
         assert_eq!(
