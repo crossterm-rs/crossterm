@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn conpty_nul_key_record_parses_as_ctrl_space() {
         let record = key_record_with_state(0x40, 0, true, LEFT_CTRL_PRESSED);
-        let press = Event::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
+        let press = Event::Key(KeyEvent::ctrl(' '));
         assert_eq!(handle_key_event(record, &mut None), Some(press));
     }
 
