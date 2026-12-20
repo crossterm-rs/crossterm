@@ -65,6 +65,9 @@
   as it does on some keyboard layouts.
 - Fix Escape being dropped on Windows when it starts a terminal reply or an escape sequence that
   ConPTY passes through, such as `ESC[13;2u`. It is now reported as `KeyCode::Esc`.
+- Fix modified keys such as Ctrl+Enter and Shift+Enter being dropped on Unix when the terminal sends
+  them in xterm's `modifyOtherKeys` format, as Ghostty does by default and tmux does with
+  `extended-keys always` (#1180).
 
 # Version 0.29
 
