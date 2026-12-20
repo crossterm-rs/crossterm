@@ -938,34 +938,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_ctrl_special_chars() {
-        // 0x1C -> Ctrl+\, 0x1D -> Ctrl+], 0x1E -> Ctrl+^, 0x1F -> Ctrl+_
+    #[rstest]
+    #[case(b"\x1C", '\\')]
+    #[case(b"\x1D", ']')]
+    #[case(b"\x1E", '^')]
+    #[case(b"\x1F", '_')]
+    fn test_ctrl_special_chars(#[case] sequence: &[u8], #[case] expected: char) {
         assert_eq!(
-            parse_event(b"\x1C", false).unwrap(),
+            parse_event(sequence, false).unwrap(),
             Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('\\'),
-                KeyModifiers::CONTROL
-            )))),
-        );
-        assert_eq!(
-            parse_event(b"\x1D", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char(']'),
-                KeyModifiers::CONTROL
-            )))),
-        );
-        assert_eq!(
-            parse_event(b"\x1E", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('^'),
-                KeyModifiers::CONTROL
-            )))),
-        );
-        assert_eq!(
-            parse_event(b"\x1F", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('_'),
+                KeyCode::Char(expected),
                 KeyModifiers::CONTROL
             )))),
         );
