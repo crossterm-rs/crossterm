@@ -23,6 +23,11 @@
   outside crossterm can no longer build them with struct literals or destructure them without
   `..`. Use `KeyEvent::new` with `with_kind`/`with_state`, or `MouseEvent::new`. This lets later
   releases add fields such as the base layout key (#1074) and pixel coordinates (#873).
+- Report the control bytes `0x1C` to `0x1F` on Unix as Ctrl+`\`, Ctrl+`]`, Ctrl+`^` and Ctrl+`_`
+  instead of Ctrl+`4` to Ctrl+`7` (#1015). Many terminals send the same bytes for Ctrl+`4` to
+  Ctrl+`7`, and `0x1F` for Ctrl+`/`, so those keys are now reported as the punctuation too, unless
+  the terminal uses the kitty keyboard protocol. Update shortcuts that match the digits, or match
+  both if you also support older crossterm versions.
 
 ## Added ⭐
 

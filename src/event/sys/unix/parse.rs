@@ -108,7 +108,7 @@ pub(crate) fn parse_event(
             KeyModifiers::CONTROL,
         ))))),
         c @ b'\x1C'..=b'\x1F' => Ok(Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-            KeyCode::Char((c - 0x1C + b'4') as char),
+            KeyCode::Char((c - 0x1C + b'\\') as char),
             KeyModifiers::CONTROL,
         ))))),
         b'\0' => Ok(Some(InternalEvent::Event(Event::Key(KeyEvent::new(
@@ -934,6 +934,21 @@ mod tests {
             Some(InternalEvent::Event(Event::Key(KeyEvent::new(
                 KeyCode::Char('t'),
                 KeyModifiers::ALT | KeyModifiers::CONTROL
+            )))),
+        );
+    }
+
+    #[rstest]
+    #[case(b"\x1C", '\\')]
+    #[case(b"\x1D", ']')]
+    #[case(b"\x1E", '^')]
+    #[case(b"\x1F", '_')]
+    fn test_ctrl_special_chars(#[case] sequence: &[u8], #[case] expected: char) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char(expected),
+                KeyModifiers::CONTROL
             )))),
         );
     }

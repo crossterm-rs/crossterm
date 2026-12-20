@@ -50,6 +50,28 @@ bitflags! {
 ///
 /// Build one with [`KeyEvent::new`] and the `with_*` methods. More fields may be added in minor
 /// releases, so struct literals and exhaustive patterns are not available outside crossterm.
+///
+/// # Keys that terminals can't tell apart
+///
+/// On Unix, many terminals send the same bytes for different keys. crossterm then reports only one
+/// of them:
+///
+/// | Keys pressed                     | Reported as            |
+/// | -------------------------------- | ---------------------- |
+/// | Ctrl+`0`, Ctrl+`1`, Ctrl+`9`     | `0`, `1`, `9`          |
+/// | Ctrl+`2`, Ctrl+Space             | Ctrl+Space             |
+/// | Ctrl+`3`, Ctrl+`[`, Esc          | [`KeyCode::Esc`]       |
+/// | Ctrl+`4`, Ctrl+`\`               | Ctrl+`\`               |
+/// | Ctrl+`5`, Ctrl+`]`               | Ctrl+`]`               |
+/// | Ctrl+`6`, Ctrl+`^`               | Ctrl+`^`               |
+/// | Ctrl+`7`, Ctrl+`/`, Ctrl+`_`     | Ctrl+`_`               |
+/// | Ctrl+`8`, Backspace              | [`KeyCode::Backspace`] |
+/// | Ctrl+`i`, Tab                    | [`KeyCode::Tab`]       |
+/// | Ctrl+`m`, Enter                  | [`KeyCode::Enter`]     |
+///
+/// The exact keys depend on the terminal, and some terminals send nothing for some of them. To tell
+/// them apart, enable [`KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES`] with
+/// [`PushKeyboardEnhancementFlags`] in terminals that support it.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, PartialOrd, Ord, Clone, Copy)]
 #[non_exhaustive]
