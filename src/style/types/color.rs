@@ -448,12 +448,17 @@ mod serde_tests {
             serde_json::from_str::<Color>("\"rgb_(255,255,255)\"").unwrap(),
             Color::from((255, 255, 255))
         );
+        assert_eq!(
+            serde_json::from_str::<Color>("\"rgb_(1,2,3)\"").unwrap(),
+            Color::from((1, 2, 3))
+        );
     }
 
     #[test]
     fn test_deserial_invalid_rgb() {
         assert!(serde_json::from_str::<Color>("\"rgb_(255,255,255,255)\"").is_err());
         assert!(serde_json::from_str::<Color>("\"rgb_(256,255,255)\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"rgb_(255,255)\"").is_err());
         // `u8::from_str` accepts a leading `+`, a component doesn't.
         assert!(serde_json::from_str::<Color>("\"rgb_(+1,+2,+3)\"").is_err());
     }
@@ -473,11 +478,16 @@ mod serde_tests {
             serde_json::from_str::<Color>("\"#FFFFFF\"").unwrap(),
             Color::from((255, 255, 255))
         );
+        assert_eq!(
+            serde_json::from_str::<Color>("\"#010203\"").unwrap(),
+            Color::from((1, 2, 3))
+        );
     }
 
     #[test]
     fn test_deserial_invalid_rgb_hex() {
         assert!(serde_json::from_str::<Color>("\"#FFFFFFFF\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"#FFF\"").is_err());
         assert!(serde_json::from_str::<Color>("\"#FFGFFF\"").is_err());
         // `from_str_radix` accepts a leading `+`, a hex colour doesn't.
         assert!(serde_json::from_str::<Color>("\"#+f+f+f\"").is_err());
