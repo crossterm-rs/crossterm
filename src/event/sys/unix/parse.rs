@@ -619,6 +619,11 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
     Ok(Some(InternalEvent::Event(input_event)))
 }
 
+/// First parameter of xterm's modifyOtherKeys form, `CSI 27 ; modifiers ; codepoint ~`.
+///
+/// This is a fixed marker, not a key code. The key is in the third parameter.
+const MODIFY_OTHER_KEYS: u8 = 27;
+
 pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
     assert!(buffer.starts_with(b"\x1B[")); // ESC [
     assert!(buffer.ends_with(b"~"));
@@ -630,9 +635,9 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
     // This CSI sequence can be a list of semicolon-separated numbers.
     let first = next_parsed::<u8>(&mut split)?;
 
-    // xterm's modifyOtherKeys reports a key as `CSI 27 ; modifiers ; codepoint ~`. It carries the
-    // same key as the `CSI codepoint ; modifiers u` form, so it is parsed as that form.
-    if first == 27 {
+    // This carries the same key as the `CSI codepoint ; modifiers u` form, so it is parsed as that
+    // form.
+    if first == MODIFY_OTHER_KEYS {
         let modifier_mask = next_parsed::<u8>(&mut split)?;
         let codepoint = next_parsed::<u32>(&mut split)?;
         if split.next().is_some() {
