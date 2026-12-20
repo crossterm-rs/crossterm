@@ -28,6 +28,9 @@
   Ctrl+`7`, and `0x1F` for Ctrl+`/`, so those keys are now reported as the punctuation too, unless
   the terminal uses the kitty keyboard protocol. Update shortcuts that match the digits, or match
   both if you also support older crossterm versions.
+- Reject `ansi_(value)` and `rgb_(r,g,b)` color strings with missing, extra or misplaced brackets
+  when deserializing with serde, such as `ansi_(5` or `5)ansi_(`. These used to be read as valid
+  colors. Parsing these two formats is also about three times faster.
 
 ## Added ⭐
 

@@ -309,12 +309,11 @@ fn parse_color_value(value: &str) -> Option<Color> {
         }
         let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
         Some(Color::Rgb { r, g, b })
-    } else if value.contains("ansi") {
-        let index = value.replace("ansi_(", "").replace(')', "");
+    } else if let Some(rest) = value.strip_prefix("ansi_(") {
+        let index = rest.strip_suffix(')')?;
         index.parse().ok().map(Color::AnsiValue)
-    } else if value.contains("rgb") {
-        let components = value.replace("rgb_(", "").replace(')', "");
-        let mut components = components.split(',');
+    } else if let Some(rest) = value.strip_prefix("rgb_(") {
+        let mut components = rest.strip_suffix(')')?.split(',');
         let r = components.next()?.parse().ok()?;
         let g = components.next()?.parse().ok()?;
         let b = components.next()?.parse().ok()?;
@@ -426,6 +425,9 @@ mod serde_tests {
         assert!(serde_json::from_str::<Color>("\"ansi_(256)\"").is_err());
         assert!(serde_json::from_str::<Color>("\"ansi_(-1)\"").is_err());
         assert!(serde_json::from_str::<Color>("\"ansi_(+5)\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"ansi_(5\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"ansi_(5))\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"5)ansi_(\"").is_err());
     }
 
     #[test]
@@ -446,6 +448,9 @@ mod serde_tests {
         assert!(serde_json::from_str::<Color>("\"rgb_(256,255,255)\"").is_err());
         assert!(serde_json::from_str::<Color>("\"rgb_(255,255)\"").is_err());
         assert!(serde_json::from_str::<Color>("\"rgb_(+1,+2,+3)\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"rgb_(1,2,3\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"rgb_(1,2,3))\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"1,2,3)rgb_(\"").is_err());
     }
 
     #[test]
