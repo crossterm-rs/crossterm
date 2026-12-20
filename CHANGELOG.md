@@ -85,6 +85,8 @@
   so the underline color leaked into the following text.
 - Fix `KeyEvent` ordering disagreeing with its equality. `Char('D')`, `Char('D')` with `SHIFT` and
   `Char('d')` with `SHIFT` are equal, but `partial_cmp` and `<` ordered them apart (#1159).
+- Fix `supports_keyboard_enhancement` and `query_keyboard_enhancement_flags` hanging on Unix when the
+  terminal answers the keyboard query but not the device attributes query sent with it (#1133).
 
 # Version 0.29
 

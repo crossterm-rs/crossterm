@@ -196,8 +196,6 @@ fn flush_primary_device_attributes(timeout: std::time::Duration) {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "events")]
-    use std::time::{Duration, Instant};
     use std::{
         ffi::OsStr,
         fs::File,
@@ -211,17 +209,6 @@ mod tests {
         pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
         termios::{Winsize, tcsetwinsize},
     };
-
-    #[cfg(feature = "events")]
-    #[test]
-    fn flush_primary_device_attributes_times_out_when_da1_is_absent() {
-        let start = Instant::now();
-        super::flush_primary_device_attributes(Duration::from_millis(30));
-        assert!(
-            start.elapsed() < Duration::from_millis(500),
-            "DA1 flush must not block when the terminal never answers CSI c"
-        );
-    }
 
     // Test size lookup through /dev/tty, stdout, stderr, and stdin using private PTYs, without
     // requiring an interactive terminal. Each parent configures a subprocess that runs an ignored
@@ -423,6 +410,62 @@ mod tests {
         assert!(crate::terminal::window_size().is_err());
 
         println!("terminal size checked");
+    }
+
+    /// Verify that the keyboard enhancement query returns when the terminal answers `CSI ? u` but
+    /// never answers `CSI c`. The child has no /dev/tty, so it writes the query to stdout.
+    #[test]
+    #[cfg(feature = "events")]
+    fn keyboard_enhancement_query_returns_without_da1() {
+        use std::io::{Read, Write};
+
+        let (pty, terminal) = terminal_with_size();
+        let test_name = "terminal::sys::unix::tests::check_keyboard_enhancement_query_without_da1";
+        let mut child = child_test(test_name);
+        child
+            .arg("--nocapture")
+            .stdin(Stdio::from(terminal))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        detach_controlling_terminal(&mut child);
+        let mut child = child.spawn().unwrap();
+
+        let mut stdout = child.stdout.take().unwrap();
+        let mut output = Vec::new();
+        while !output.ends_with(b"\x1B[?u\x1B[c") {
+            let mut byte = [0];
+            stdout.read_exact(&mut byte).unwrap();
+            output.push(byte[0]);
+        }
+        File::from(pty.try_clone().unwrap())
+            .write_all(b"\x1B[?0u")
+            .unwrap();
+        stdout.read_to_end(&mut output).unwrap();
+        let status = child.wait().unwrap();
+        drop(pty);
+
+        let diagnostics = String::from_utf8_lossy(&output);
+        assert_eq!(status.code(), Some(0), "{diagnostics}");
+        let child_ran = diagnostics.contains("keyboard enhancement query checked");
+        assert!(child_ran, "missing completion marker:\n{diagnostics}");
+    }
+
+    /// Run the query on a thread, so that a query that never returns fails the test instead of
+    /// hanging it. Runs only in the isolated child.
+    #[test]
+    #[cfg(feature = "events")]
+    #[ignore = "launched by keyboard_enhancement_query_returns_without_da1 with a private terminal"]
+    fn check_keyboard_enhancement_query_without_da1() {
+        assert_no_controlling_terminal();
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(crate::terminal::supports_keyboard_enhancement()));
+        let supported = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the query must not wait for DA1 forever");
+        assert!(supported.unwrap());
+
+        println!("keyboard enhancement query checked");
     }
 
     // Launch only the named assertion test in this same binary. It is ignored during normal runs
