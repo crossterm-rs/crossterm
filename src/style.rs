@@ -276,9 +276,8 @@ impl Command for SetUnderlineColor {
 
     #[cfg(windows)]
     fn execute_winapi(&self) -> std::io::Result<()> {
-        Err(std::io::Error::other(
-            "SetUnderlineColor not supported by winapi.",
-        ))
+        // underline colors are not supported by WinAPI.
+        Ok(())
     }
 }
 
@@ -599,6 +598,13 @@ mod tests {
         if crate::ansi_support::supports_ansi() {
             assert_eq!(u16::MAX, available_color_count());
         };
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn underline_color_is_ignored_by_winapi() {
+        assert!(SetUnderlineColor(Color::Red).execute_winapi().is_ok());
+        assert!(SetUnderlineColor(Color::Reset).execute_winapi().is_ok());
     }
 
     #[test]
