@@ -45,6 +45,17 @@ pub fn position() -> io::Result<(u16, u16)> {
     Ok(position.into())
 }
 
+/// Returns the cursor position (column, row) after writing the position query to `out`.
+///
+/// The top left cell is represented `0,0`.
+///
+/// On Windows the position is read from the console, so the writer is ignored and this is
+/// equivalent to [`position`].
+#[cfg(feature = "events")]
+pub fn position_to(_out: &mut dyn io::Write) -> io::Result<(u16, u16)> {
+    position()
+}
+
 pub(crate) fn show_cursor(show_cursor: bool) -> std::io::Result<()> {
     ScreenBufferCursor::from(Handle::current_out_handle()?).set_visibility(show_cursor)
 }
@@ -220,6 +231,8 @@ impl From<Handle> for ScreenBufferCursor {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "events")]
+    use super::position_to;
     use super::{
         move_down, move_left, move_right, move_to, move_to_column, move_to_next_line,
         move_to_previous_line, move_to_row, move_up, position, restore_position, save_position,
@@ -383,5 +396,18 @@ mod tests {
 
         assert_eq!(x, saved_x);
         assert_eq!(y, saved_y);
+    }
+
+    #[test]
+    #[serial]
+    #[cfg(feature = "events")]
+    fn test_position_to_ignores_writer() {
+        let _test_screen = temp_screen_buffer().unwrap();
+
+        let mut writer = Vec::<u8>::new();
+        let actual = position_to(&mut writer).unwrap();
+
+        assert_eq!(actual, position().unwrap());
+        assert!(writer.is_empty());
     }
 }
