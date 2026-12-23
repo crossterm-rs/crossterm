@@ -368,6 +368,13 @@ pub enum Event {
     /// A resize event with new dimensions after resize (columns, rows).
     /// **Note** that resize events can occur in batches.
     Resize(u16, u16),
+    /// An OSC sequence received from the terminal, such as a reply to an OSC query.
+    ///
+    /// Carries the payload between the introducing `ESC ]` and the terminating
+    /// BEL or ST (`ESC \`), for example `10;rgb:ff/ff/ff` or
+    /// `5522;type=read:status=OK:pw=...`. Well-formed OSC input used to be
+    /// misreported as key presses (#834); it is now delivered as this event.
+    Osc(String),
 }
 
 impl_is_variant! {
@@ -379,6 +386,7 @@ impl_is_variant! {
         #[cfg(feature = "bracketed-paste")]
         Paste(..) => is_paste,
         Resize(..) => is_resize,
+        Osc(..) => is_osc,
     }
 }
 

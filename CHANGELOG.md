@@ -31,6 +31,10 @@
 
 ## Added ⭐
 
+- Add `Event::Osc(String)`: OSC sequences sent by the terminal (replies to OSC queries,
+  such as color replies or kitty clipboard read listings) are now delivered as events
+  carrying the payload between `ESC ]` and the terminating BEL or ST, instead of being
+  misreported as key presses (#834).
 - Add `KeyEvent::with_kind`, `KeyEvent::with_state` and `MouseEvent::new` so key and mouse
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be

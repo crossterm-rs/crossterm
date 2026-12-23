@@ -257,3 +257,54 @@ impl Iterator for Parser {
         self.internal_events.pop_front()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{Event, KeyCode};
+
+    fn collect(chunks: &[&[u8]]) -> Vec<InternalEvent> {
+        let mut parser = Parser::default();
+        let last = chunks.len() - 1;
+        for (idx, chunk) in chunks.iter().enumerate() {
+            parser.advance(chunk, idx != last);
+        }
+        parser.collect()
+    }
+
+    #[test]
+    fn osc_event_then_key() {
+        assert_eq!(
+            collect(&[b"\x1B]10;rgb:ff/ff/ff\x07a"]),
+            vec![
+                InternalEvent::Event(Event::Osc("10;rgb:ff/ff/ff".to_owned())),
+                InternalEvent::Event(Event::Key(KeyCode::Char('a').into())),
+            ],
+        );
+    }
+
+    #[test]
+    fn osc_st_split_across_reads() {
+        assert_eq!(
+            collect(&[b"\x1B]0;tit", b"le\x1B", b"\\x"]),
+            vec![
+                InternalEvent::Event(Event::Osc("0;title".to_owned())),
+                InternalEvent::Event(Event::Key(KeyCode::Char('x').into())),
+            ],
+        );
+    }
+
+    #[test]
+    fn osc_payload_spanning_reads() {
+        let mut sequence = b"\x1B]5522;".to_vec();
+        sequence.extend(std::iter::repeat_n(b'a', 4096));
+        sequence.push(b'\x07');
+        assert_eq!(
+            collect(&[&sequence[..2048], &sequence[2048..]]),
+            vec![InternalEvent::Event(Event::Osc(format!(
+                "5522;{}",
+                "a".repeat(4096)
+            )))],
+        );
+    }
+}
