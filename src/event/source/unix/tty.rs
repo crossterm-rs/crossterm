@@ -141,10 +141,10 @@ impl EventSource for UnixInternalEventSource {
                 loop {
                     let read_count = read_complete(&self.tty, &mut self.tty_buffer)?;
                     if read_count > 0 {
-                        self.parser.advance(
-                            &self.tty_buffer[..read_count],
-                            read_count == TTY_BUFFER_SIZE,
-                        );
+                        // Only a drained read (read_count == 0 below) decides a
+                        // lone ESC is a keypress, so a sequence split across
+                        // reads is not leaked as keys.
+                        self.parser.advance(&self.tty_buffer[..read_count], true);
                     }
 
                     if let Some(event) = self.parser.next() {
@@ -152,6 +152,9 @@ impl EventSource for UnixInternalEventSource {
                     }
 
                     if read_count == 0 {
+                        // Drained: a buffered lone ESC is a keypress now; an
+                        // incomplete sequence keeps waiting for its rest.
+                        self.parser.flush();
                         break;
                     }
                 }
@@ -248,6 +251,23 @@ impl Parser {
             }
         }
     }
+
+    /// Emit any buffered bytes as a complete event with `more=false`: a lone
+    /// ESC becomes a keypress, an incomplete sequence keeps waiting for its
+    /// rest. Called when a drain of the tty would block.
+    fn flush(&mut self) {
+        if self.buffer.is_empty() {
+            return;
+        }
+        match parse_event(&self.buffer, false) {
+            Ok(Some(ie)) => {
+                self.internal_events.push_back(ie);
+                self.buffer.clear();
+            }
+            Ok(None) => {}
+            Err(_) => self.buffer.clear(),
+        }
+    }
 }
 
 impl Iterator for Parser {
@@ -305,6 +325,50 @@ mod tests {
                 "5522;{}",
                 "a".repeat(4096)
             )))],
+        );
+    }
+
+    #[test]
+    fn split_sequence_start_waits_for_the_drain() {
+        // A leading ESC at a read boundary is not a keypress while the drain
+        // may still deliver the rest of the sequence.
+        let mut parser = Parser::default();
+        parser.advance(b"\x1B", true);
+        assert!(parser.next().is_none());
+        parser.advance(b"]5522;type=read:status=DONE\x1B\\", true);
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Osc(
+                "5522;type=read:status=DONE".to_owned()
+            )))
+        );
+        assert!(parser.next().is_none());
+    }
+
+    #[test]
+    fn flush_resolves_a_lone_esc() {
+        let mut parser = Parser::default();
+        parser.advance(b"\x1B", true);
+        assert!(parser.next().is_none());
+        parser.flush();
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Key(KeyCode::Esc.into())))
+        );
+    }
+
+    #[test]
+    fn flush_keeps_an_incomplete_sequence() {
+        let mut parser = Parser::default();
+        parser.advance(b"\x1B]5522;type=read", true);
+        parser.flush();
+        assert!(parser.next().is_none());
+        parser.advance(b":status=DONE\x1B\\", true);
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Osc(
+                "5522;type=read:status=DONE".to_owned()
+            )))
         );
     }
 }
