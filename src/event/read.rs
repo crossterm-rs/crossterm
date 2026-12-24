@@ -276,6 +276,25 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn test_poll_keeps_non_matching_event_from_source() {
+        const SKIPPED_EVENT: InternalEvent = InternalEvent::Event(Event::Resize(10, 10));
+        const CURSOR_EVENT: InternalEvent = InternalEvent::CursorPosition(10, 20);
+
+        let source = FakeSource::with_events(&[SKIPPED_EVENT, CURSOR_EVENT]);
+
+        let mut reader = InternalEventReader {
+            events: VecDeque::new(),
+            source: Some(Box::new(source)),
+            skipped_events: Vec::with_capacity(32),
+        };
+
+        assert!(reader.poll(None, &CursorPositionFilter).unwrap());
+        assert_eq!(reader.read(&InternalEventFilter).unwrap(), CURSOR_EVENT);
+        assert_eq!(reader.read(&InternalEventFilter).unwrap(), SKIPPED_EVENT);
+    }
+
+    #[test]
     fn test_poll_timeouts_if_source_has_no_events() {
         let source = FakeSource::default();
 
