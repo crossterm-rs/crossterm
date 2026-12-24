@@ -45,7 +45,7 @@ pub fn position() -> io::Result<(u16, u16)> {
     Ok(position.into())
 }
 
-/// Returns the cursor position (column, row) after writing the position query to `out`.
+/// Returns the cursor position (column, row).
 ///
 /// The top left cell is represented `0,0`.
 ///
