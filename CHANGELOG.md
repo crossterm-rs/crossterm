@@ -42,6 +42,9 @@
   and X2 (#1117). They are reported on Unix, in terminals that send them. Before, they were dropped.
 - Implement `Ord` for `Event` and the types it contains, so they can be used as `BTreeMap` and
   `BTreeSet` keys (#951).
+- Add `cursor::position_to` to send the cursor position query to a caller-chosen writer on Unix
+  instead of stdout. `cursor::position` writes to stdout as before, and on Windows `position_to`
+  reads the console position and ignores the writer (#1231).
 
 ## Changed ⚙️
 
