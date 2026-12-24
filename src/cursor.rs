@@ -431,11 +431,23 @@ impl_display!(for SetCursorStyle);
 mod tests {
     use std::io::{self, stdout};
 
+    use rstest::rstest;
+
+    use super::*;
     use crate::execute;
 
-    use super::{
-        MoveDown, MoveLeft, MoveRight, MoveTo, MoveUp, RestorePosition, SavePosition, sys::position,
-    };
+    #[rstest]
+    #[case(MoveUp(0), "\x1b[0A")]
+    #[case(MoveDown(0), "\x1b[0B")]
+    #[case(MoveRight(0), "\x1b[0C")]
+    #[case(MoveLeft(0), "\x1b[0D")]
+    #[case(MoveToNextLine(0), "\x1b[0E")]
+    #[case(MoveToPreviousLine(0), "\x1b[0F")]
+    fn relative_move_sends_zero_unchanged(#[case] command: impl Command, #[case] expected: &str) {
+        let mut ansi = String::new();
+        command.write_ansi(&mut ansi).unwrap();
+        assert_eq!(ansi, expected);
+    }
 
     // Test is disabled, because it's failing on Travis
     #[test]
