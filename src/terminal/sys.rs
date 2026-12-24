@@ -1,6 +1,8 @@
 //! This module provides platform related functions.
 
 #[cfg(unix)]
+pub use self::file_descriptor::set_tty;
+#[cfg(unix)]
 #[cfg(feature = "events")]
 pub use self::unix::supports_keyboard_enhancement;
 #[cfg(unix)]

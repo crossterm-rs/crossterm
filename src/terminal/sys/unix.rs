@@ -2,7 +2,10 @@
 
 #[cfg(feature = "events")]
 use crate::event::KeyboardEnhancementFlags;
-use crate::terminal::{WindowSize, sys::file_descriptor::tty_fd};
+use crate::terminal::{
+    WindowSize,
+    sys::file_descriptor::{configured_tty, tty_fd},
+};
 use parking_lot::Mutex;
 use rustix::{
     fd::AsFd,
@@ -25,7 +28,11 @@ pub(crate) fn size() -> io::Result<(u16, u16)> {
 }
 
 pub(crate) fn window_size() -> io::Result<WindowSize> {
-    if let Ok(file) = File::open("/dev/tty") {
+    if let Some(tty) = configured_tty() {
+        if let Ok(size) = tcgetwinsize(tty) {
+            return Ok(size.into());
+        }
+    } else if let Ok(file) = File::open("/dev/tty") {
         if let Ok(size) = tcgetwinsize(file.as_fd()) {
             return Ok(size.into());
         }
@@ -143,13 +150,16 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
     // ESC [ c          Query primary device attributes.
     const QUERY: &[u8] = b"\x1B[?u\x1B[c";
 
-    let result = File::options()
-        .write(true)
-        .open("/dev/tty")
-        .and_then(|mut file| {
-            file.write_all(QUERY)?;
-            file.flush()
-        });
+    let result = match configured_tty() {
+        Some(tty) => write_all(tty, QUERY),
+        None => File::options()
+            .write(true)
+            .open("/dev/tty")
+            .and_then(|mut file| {
+                file.write_all(QUERY)?;
+                file.flush()
+            }),
+    };
     if result.is_err() {
         let mut stdout = io::stdout();
         stdout.write_all(QUERY)?;
@@ -179,6 +189,20 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
             Err(_) => {}
         }
     }
+}
+
+/// Write all of `buf` to a borrowed descriptor, retrying when a signal interrupts the write.
+#[cfg(feature = "events")]
+fn write_all(fd: rustix::fd::BorrowedFd<'_>, mut buf: &[u8]) -> io::Result<()> {
+    while !buf.is_empty() {
+        match rustix::io::write(fd, buf) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(written) => buf = &buf[written..],
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 /// Drain a Primary Device Attributes reply if it is already queued or arrives soon.
@@ -466,6 +490,149 @@ pub(crate) mod tests {
         assert!(supported.unwrap());
 
         println!("keyboard enhancement query checked");
+    }
+
+    /// Verify that a terminal passed to `set_tty` replaces `/dev/tty`. The child has no controlling
+    /// terminal and no standard descriptor is a terminal, so only the passed descriptor can answer.
+    #[test]
+    fn set_tty_replaces_dev_tty() {
+        run_set_tty_child(false);
+    }
+
+    /// Verify that crossterm keeps working in Capsicum capability mode, where opening a path such
+    /// as `/dev/tty` fails, when the terminal was passed to `set_tty` beforehand.
+    #[test]
+    #[cfg(target_os = "freebsd")]
+    fn set_tty_works_in_capability_mode() {
+        run_set_tty_child(true);
+    }
+
+    // Launch the set_tty child with the private terminal inherited at its descriptor number.
+    fn run_set_tty_child(cap_enter: bool) {
+        use rustix::{
+            fd::AsRawFd,
+            io::{FdFlags, fcntl_setfd},
+        };
+
+        let (pty, terminal) = terminal_with_size();
+        // Let the child inherit the endpoint, so it does not open a terminal device itself.
+        fcntl_setfd(&terminal, FdFlags::empty()).unwrap();
+        let test_name = "terminal::sys::unix::tests::check_set_tty";
+        let mut child = child_test(test_name);
+        child
+            .arg("--show-output")
+            .env("CROSSTERM_TEST_TTY_FD", terminal.as_raw_fd().to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if cap_enter {
+            child.env("CROSSTERM_TEST_CAP_ENTER", "1");
+        }
+        detach_controlling_terminal(&mut child);
+
+        let child = child.spawn().unwrap();
+        // Close the parent's endpoint, so reads from the PTY end when the child exits.
+        drop(terminal);
+        #[cfg(feature = "events")]
+        {
+            use std::io::{Read, Write};
+
+            // Answer the keyboard enhancement query, which the child sends through the passed
+            // terminal.
+            let mut master = File::from(pty.try_clone().unwrap());
+            let mut sent = Vec::new();
+            while !sent.ends_with(b"\x1B[?u\x1B[c") {
+                let mut byte = [0];
+                if master.read_exact(&mut byte).is_err() {
+                    break;
+                }
+                sent.push(byte[0]);
+            }
+            master.write_all(b"\x1B[?0u\x1B[?62c").unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        drop(pty);
+
+        let diagnostics = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(0), "{diagnostics}");
+        let child_ran = diagnostics.contains("set_tty checked");
+        assert!(child_ran, "missing completion marker:\n{diagnostics}");
+    }
+
+    /// Pass the inherited terminal to `set_tty`, optionally enter capability mode, and check size,
+    /// raw mode and resize events. Runs only in the isolated child.
+    #[test]
+    #[ignore = "launched by the set_tty tests with an inherited private terminal"]
+    fn check_set_tty() {
+        use rustix::fd::{FromRawFd, OwnedFd};
+
+        assert_no_controlling_terminal();
+
+        let error = crate::terminal::set_tty(File::open("/dev/null").unwrap()).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+
+        let fd = std::env::var("CROSSTERM_TEST_TTY_FD").unwrap();
+        // SAFETY: The parent passed this descriptor to the child for its exclusive use.
+        let tty = unsafe { OwnedFd::from_raw_fd(fd.parse().unwrap()) };
+        crate::terminal::set_tty(tty).unwrap();
+
+        if std::env::var_os("CROSSTERM_TEST_CAP_ENTER").is_some() {
+            enter_capability_mode();
+        }
+
+        assert_eq!(crate::terminal::size().unwrap(), (81, 23));
+        let window = crate::terminal::window_size().unwrap();
+        assert_eq!((window.columns, window.rows), (81, 23));
+        let pixel_size = (window.width, window.height);
+        assert_eq!(pixel_size, (810, 460), "preserve pixel dimensions");
+
+        crate::terminal::enable_raw_mode().unwrap();
+        crate::terminal::disable_raw_mode().unwrap();
+
+        #[cfg(feature = "events")]
+        {
+            use crate::event::{Event, poll, read};
+            use rustix::process::{Signal, getpid, kill_process};
+            use std::time::Duration;
+
+            // The event reader reads from the passed terminal and answers resizes through it.
+            assert!(!poll(Duration::ZERO).unwrap());
+            kill_process(getpid(), Signal::WINCH).unwrap();
+            assert!(poll(Duration::from_secs(10)).unwrap());
+            assert_eq!(read().unwrap(), Event::Resize(81, 23));
+
+            // The query is written to the passed terminal, which the parent answers.
+            assert!(crate::terminal::supports_keyboard_enhancement().unwrap());
+        }
+
+        // A second terminal is refused. Duplicate the first, since opening one is not allowed.
+        let duplicate = crate::terminal::sys::file_descriptor::configured_tty()
+            .unwrap()
+            .try_clone_to_owned()
+            .unwrap();
+        let error = crate::terminal::set_tty(duplicate).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+
+        println!("set_tty checked");
+    }
+
+    // Enter Capsicum capability mode and check that opening a path is refused from now on.
+    #[cfg(target_os = "freebsd")]
+    fn enter_capability_mode() {
+        unsafe extern "C" {
+            fn cap_enter() -> std::ffi::c_int;
+        }
+        // SAFETY: cap_enter takes no arguments and only restricts this process.
+        assert_eq!(unsafe { cap_enter() }, 0, "cap_enter failed");
+        assert!(
+            File::open("/dev/null").is_err(),
+            "capability mode refuses opens"
+        );
+    }
+
+    #[cfg(not(target_os = "freebsd"))]
+    fn enter_capability_mode() {
+        unreachable!("capability mode is only tested on FreeBSD");
     }
 
     // Launch only the named assertion test in this same binary. It is ignored during normal runs

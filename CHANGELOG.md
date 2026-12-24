@@ -52,6 +52,11 @@
   reads the console position and ignores the writer (#1231).
 - Add `ClearType::FromLineStart`, which clears from the start of the line up to and including the
   cursor cell and leaves the cursor in place (#983).
+- Add `terminal::set_tty` on Unix, which gives crossterm an open terminal descriptor to use
+  wherever it would otherwise open `/dev/tty`: the size queries, including on resize events, raw
+  mode, the event reader and the keyboard enhancement query. This lets crossterm run in sandboxes
+  that refuse to open paths, such as Capsicum capability mode, `pledge`/`unveil`, and Landlock.
+  Nothing changes unless it is called.
 
 ## Changed ⚙️
 

@@ -103,6 +103,8 @@ use crate::{csi, impl_display};
 
 pub(crate) mod sys;
 
+#[cfg(unix)]
+pub use sys::set_tty;
 #[cfg(feature = "events")]
 pub use sys::supports_keyboard_enhancement;
 
