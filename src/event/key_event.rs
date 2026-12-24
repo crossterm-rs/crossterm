@@ -101,8 +101,20 @@ bitflags! {
 /// }
 /// ```
 ///
-/// [`KeyEvent::ctrl`], [`KeyEvent::alt`], [`KeyEvent::shift`] and `KeyEvent::from(char)` build keys
-/// in this form, so they equal the events crossterm reports.
+/// [`KeyEvent::ctrl`], [`KeyEvent::alt`], [`KeyEvent::shift`] and `KeyEvent::from(char)` build key
+/// presses in this form, with an empty [`state`](Self::state). `==` compares every field, so such a
+/// key doesn't equal a release or repeat event. With the kitty keyboard protocol enabled, it also
+/// doesn't equal a key pressed while Caps Lock or Num Lock is on. To check for a shortcut, match the
+/// code and modifiers:
+///
+/// ```
+/// use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers};
+///
+/// # let key = KeyEvent::ctrl('c').with_state(KeyEventState::NUM_LOCK);
+/// if key.is_press() && key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
+///     // ...
+/// }
+/// ```
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
