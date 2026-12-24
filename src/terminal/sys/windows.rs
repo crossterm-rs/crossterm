@@ -90,16 +90,13 @@ pub(crate) fn clear(clear_type: ClearType) -> std::io::Result<()> {
     let current_attribute = csbi.attributes();
 
     match clear_type {
-        ClearType::All => {
-            clear_entire_screen(buffer_size, current_attribute)?;
-        }
+        //TODO: make purge flush the entire screen buffer not just the visible window.
+        ClearType::All | ClearType::Purge => clear_entire_screen(buffer_size, current_attribute)?,
         ClearType::FromCursorDown => clear_after_cursor(pos, buffer_size, current_attribute)?,
         ClearType::FromCursorUp => clear_before_cursor(pos, buffer_size, current_attribute)?,
         ClearType::CurrentLine => clear_current_line(pos, buffer_size, current_attribute)?,
         ClearType::UntilNewLine => clear_until_line(pos, buffer_size, current_attribute)?,
-        _ => {
-            clear_entire_screen(buffer_size, current_attribute)?;
-        } //TODO: make purge flush the entire screen buffer not just the visible window.
+        ClearType::FromLineStart => clear_from_line_start(pos, current_attribute)?,
     };
     Ok(())
 }
@@ -343,6 +340,16 @@ fn clear_until_line(
     // put the cursor back at original cursor position before we did the clearing
     cursor::sys::move_to(x as u16, y as u16)?;
     Ok(())
+}
+
+fn clear_from_line_start(location: Coord, current_attribute: u16) -> std::io::Result<()> {
+    // location where to start clearing
+    let start_location = Coord::new(0, location.y);
+
+    // include the cell under the cursor
+    let cells_to_write = location.x as u32 + 1;
+
+    clear_winapi(start_location, cells_to_write, current_attribute)
 }
 
 fn clear_winapi(

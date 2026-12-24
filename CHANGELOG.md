@@ -31,6 +31,8 @@
 - Reject `ansi_(value)` and `rgb_(r,g,b)` color strings with missing, extra or misplaced
   parentheses when deserializing with serde, such as `ansi_(5` or `5)ansi_(`. These used to be read
   as valid colors.
+- Mark `ClearType` `#[non_exhaustive]`. Matches on it outside crossterm need a wildcard arm.
+  This lets later releases add variants without another breaking change.
 
 ## Added ⭐
 
@@ -42,6 +44,8 @@
   and X2 (#1117). They are reported on Unix, in terminals that send them. Before, they were dropped.
 - Implement `Ord` for `Event` and the types it contains, so they can be used as `BTreeMap` and
   `BTreeSet` keys (#951).
+- Add `ClearType::FromLineStart`, which clears from the start of the line up to and including the
+  cursor cell and leaves the cursor in place (#983).
 
 ## Changed ⚙️
 
