@@ -40,6 +40,9 @@
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
 - Add `MouseButton::Back` and `MouseButton::Forward` for the side buttons on a mouse, also called X1
   and X2 (#1117). They are reported on Unix, in terminals that send them. Before, they were dropped.
+- Add `KeyEvent::ctrl`, `KeyEvent::alt` and `KeyEvent::shift`, which take a character or a
+  `KeyCode`, and implement `From<char>` for `KeyEvent` and `KeyCode`. For example,
+  `key == KeyEvent::ctrl('c')`.
 - Implement `Ord` for `Event` and the types it contains, so they can be used as `BTreeMap` and
   `BTreeSet` keys (#951).
 - Add `cursor::position_to` to send the cursor position query to a caller-chosen writer on Unix

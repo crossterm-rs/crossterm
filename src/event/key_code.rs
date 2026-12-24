@@ -192,7 +192,11 @@ pub enum KeyCode {
     F(u8),
     /// A character.
     ///
-    /// `KeyCode::Char('c')` represents `c` character, etc.
+    /// `KeyCode::Char('c')` represents `c` character, etc. This is the character the key typed, so
+    /// Shift+`c` is usually `Char('C')`. See [Shift and letter case] on
+    /// [`KeyEvent`](super::KeyEvent).
+    ///
+    /// [Shift and letter case]: super::KeyEvent#shift-and-letter-case
     Char(char),
     /// Null.
     Null,
@@ -365,6 +369,13 @@ impl KeyCode {
     /// ```
     pub fn is_modifier(&self, modifier: ModifierKeyCode) -> bool {
         matches!(self, KeyCode::Modifier(m) if *m == modifier)
+    }
+}
+
+impl From<char> for KeyCode {
+    /// Converts a character to [`KeyCode::Char`].
+    fn from(c: char) -> Self {
+        KeyCode::Char(c)
     }
 }
 

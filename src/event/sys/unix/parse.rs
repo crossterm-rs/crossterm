@@ -908,10 +908,7 @@ mod tests {
     fn test_alt_key() {
         assert_eq!(
             parse_event(b"\x1Bc", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('c'),
-                KeyModifiers::ALT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::alt('c')))),
         );
     }
 
@@ -945,10 +942,7 @@ mod tests {
     fn test_ctrl_special_chars(#[case] sequence: &[u8], #[case] expected: char) {
         assert_eq!(
             parse_event(sequence, false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char(expected),
-                KeyModifiers::CONTROL
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::ctrl(expected)))),
         );
     }
 
@@ -972,9 +966,8 @@ mod tests {
         // parse_csi_modifier_key_code
         assert_eq!(
             parse_event(b"\x1B[2D", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Left,
-                KeyModifiers::SHIFT
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::Left
             ))))
         );
 
@@ -1029,10 +1022,7 @@ mod tests {
         // parse_utf8_char
         assert_eq!(
             parse_event("Ž".as_bytes(), false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('Ž'),
-                KeyModifiers::SHIFT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift('Ž')))),
         );
     }
 
@@ -1074,9 +1064,8 @@ mod tests {
     fn test_parse_csi_modifier_key_code() {
         assert_eq!(
             parse_csi_modifier_key_code(b"\x1B[2D").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Left,
-                KeyModifiers::SHIFT
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::Left
             )))),
         );
     }
@@ -1197,9 +1186,8 @@ mod tests {
     fn test_parse_csi_special_key_code_multiple_values_not_supported() {
         assert_eq!(
             parse_csi_special_key_code(b"\x1B[3;2~").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Delete,
-                KeyModifiers::SHIFT
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::Delete
             )))),
         );
     }
@@ -1434,10 +1422,7 @@ mod tests {
     fn test_parse_char_event_uppercase() {
         assert_eq!(
             parse_event(b"C", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('C'),
-                KeyModifiers::SHIFT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift('C')))),
         );
     }
 
@@ -1452,10 +1437,7 @@ mod tests {
         );
         assert_eq!(
             parse_csi_u_encoded_key_code(b"\x1B[97;2u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('A'),
-                KeyModifiers::SHIFT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift('A')))),
         );
         assert_eq!(
             parse_csi_u_encoded_key_code(b"\x1B[97;7u").unwrap(),
@@ -1661,18 +1643,12 @@ mod tests {
         assert_eq!(
             // A-S-9 is equivalent to A-(
             parse_event(b"\x1B[57:40;4u", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('('),
-                KeyModifiers::ALT,
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::alt('(')))),
         );
         assert_eq!(
             // A-S-minus is equivalent to A-_
             parse_event(b"\x1B[45:95;4u", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('_'),
-                KeyModifiers::ALT,
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::alt('_')))),
         );
     }
 
@@ -1721,23 +1697,20 @@ mod tests {
         // xterm modifyOtherKeys: CSI 27 ; modifiers ; codepoint ~
         assert_eq!(
             parse_event(b"\x1B[27;5;13~", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Enter,
-                KeyModifiers::CONTROL,
+            Some(InternalEvent::Event(Event::Key(KeyEvent::ctrl(
+                KeyCode::Enter
             )))),
         );
         assert_eq!(
             parse_event(b"\x1B[27;5;127~", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Backspace,
-                KeyModifiers::CONTROL,
+            Some(InternalEvent::Event(Event::Key(KeyEvent::ctrl(
+                KeyCode::Backspace
             )))),
         );
         assert_eq!(
             parse_event(b"\x1B[27;2;9~", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::BackTab,
-                KeyModifiers::SHIFT,
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::BackTab
             )))),
         );
         assert_eq!(
