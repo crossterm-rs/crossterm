@@ -6,7 +6,10 @@ use signal_hook_mio::v1_0::Signals;
 #[cfg(feature = "event-stream")]
 use crate::event::sys::Waker;
 use crate::event::{
-    Event, internal::InternalEvent, source::EventSource, sys::unix::parse::parse_event,
+    Event,
+    internal::InternalEvent,
+    source::EventSource,
+    sys::unix::parse::{OSC_PAYLOAD_MAX, parse_event},
     timeout::PollTimeout,
 };
 use crate::terminal::sys::file_descriptor::{FileDesc, tty_fd};
@@ -173,6 +176,11 @@ impl EventSource for UnixInternalEventSource {
 struct Parser {
     buffer: Vec<u8>,
     internal_events: VecDeque<InternalEvent>,
+    /// Swallowing an oversized OSC payload up to its own terminator, so its
+    /// bytes never leak into the application as keys.
+    discarding: bool,
+    /// The last swallowed byte was ESC: the next one may be ST's `\`.
+    discard_esc: bool,
 }
 
 impl Default for Parser {
@@ -195,6 +203,8 @@ impl Default for Parser {
             // method implementation, all events are consumed before the next TTY_BUFFER
             // is processed -> events pushed.
             internal_events: VecDeque::with_capacity(128),
+            discarding: false,
+            discard_esc: false,
         }
     }
 }
@@ -203,6 +213,11 @@ impl Parser {
     fn advance(&mut self, buffer: &[u8], more: bool) {
         for (idx, byte) in buffer.iter().enumerate() {
             let more = idx + 1 < buffer.len() || more;
+
+            if self.discarding {
+                self.discard_byte(*byte);
+                continue;
+            }
 
             self.buffer.push(*byte);
 
@@ -219,9 +234,32 @@ impl Parser {
                     // Event can't be parsed (not enough parameters, parameter is not a number,
                     // ...). Clear the buffer and continue with another
                     // sequence.
+                    if self.buffer.starts_with(b"\x1B]") && self.buffer.len() > OSC_PAYLOAD_MAX + 2
+                    {
+                        // An OSC payload past the cap: the rest of that sequence
+                        // must not leak as keys, so swallow up to its terminator.
+                        self.discarding = true;
+                    }
                     self.buffer.clear();
                 }
             }
+        }
+    }
+
+    /// Swallow one byte of a discarded OSC payload, up to and including its
+    /// BEL or ST terminator.
+    fn discard_byte(&mut self, byte: u8) {
+        match byte {
+            b'\x07' => {
+                self.discarding = false;
+                self.discard_esc = false;
+            }
+            b'\x1B' => self.discard_esc = true,
+            b'\\' if self.discard_esc => {
+                self.discarding = false;
+                self.discard_esc = false;
+            }
+            _ => self.discard_esc = false,
         }
     }
 
@@ -342,6 +380,22 @@ mod tests {
             Some(InternalEvent::Event(Event::Osc(
                 "5522;type=read:status=DONE".to_owned()
             )))
+        );
+    }
+
+    #[test]
+    fn oversized_osc_is_discarded_without_leaking() {
+        let mut parser = Parser::default();
+        let mut sequence = b"\x1B]".to_vec();
+        sequence.extend(std::iter::repeat_n(b'a', OSC_PAYLOAD_MAX + 16));
+        sequence.push(b'\x07');
+        sequence.push(b'x');
+        parser.advance(&sequence, true);
+        // The overflowed payload is swallowed up to its terminator; only the
+        // key after it is delivered, none of the payload leaks as keys.
+        assert_eq!(
+            parser.collect::<Vec<_>>(),
+            vec![InternalEvent::Event(Event::Key(KeyCode::Char('x').into()))]
         );
     }
 }

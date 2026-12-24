@@ -224,7 +224,7 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
 
 /// Largest OSC payload accepted before an unterminated sequence is dropped as
 /// malformed. Bounds what a terminator-less sequence can pin in the read buffer.
-const OSC_PAYLOAD_MAX: usize = 1024 * 1024;
+pub(crate) const OSC_PAYLOAD_MAX: usize = 1024 * 1024;
 
 /// Parses an OSC sequence (`ESC ] payload BEL` or `ESC ] payload ESC \`).
 ///
