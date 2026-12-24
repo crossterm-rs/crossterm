@@ -52,18 +52,18 @@ pub(crate) fn disable_raw_mode() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Converts a zero-based console dimension to the one-based value crossterm reports.
-/// Windows can report a negative size when the console window height is zero.
-pub(crate) fn console_dimension(value: i16) -> u16 {
-    (i32::from(value) + 1).max(0) as u16
-}
-
 pub(crate) fn size() -> io::Result<(u16, u16)> {
     let terminal_size = ScreenBuffer::current()?.info()?.terminal_size();
     Ok((
         console_dimension(terminal_size.width),
         console_dimension(terminal_size.height),
     ))
+}
+
+/// Converts a zero-based console dimension to the one-based value crossterm reports.
+/// Windows can report a negative size when the console window height is zero.
+pub(crate) fn console_dimension(value: i16) -> u16 {
+    (i32::from(value) + 1).max(0) as u16
 }
 
 pub(crate) fn window_size() -> io::Result<WindowSize> {
