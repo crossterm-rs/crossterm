@@ -63,7 +63,12 @@ pub struct MoveTo(pub u16, pub u16);
 
 impl Command for MoveTo {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{};{}H"), self.1 + 1, self.0 + 1)
+        write!(
+            f,
+            csi!("{};{}H"),
+            u32::from(self.1) + 1,
+            u32::from(self.0) + 1
+        )
     }
 
     #[cfg(windows)]
@@ -132,7 +137,7 @@ pub struct MoveToColumn(pub u16);
 
 impl Command for MoveToColumn {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}G"), self.0 + 1)?;
+        write!(f, csi!("{}G"), u32::from(self.0) + 1)?;
         Ok(())
     }
 
@@ -152,7 +157,7 @@ pub struct MoveToRow(pub u16);
 
 impl Command for MoveToRow {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}d"), self.0 + 1)?;
+        write!(f, csi!("{}d"), u32::from(self.0) + 1)?;
         Ok(())
     }
 
@@ -433,9 +438,27 @@ mod tests {
 
     use crate::execute;
 
+    use crate::Command;
+
     use super::{
-        MoveDown, MoveLeft, MoveRight, MoveTo, MoveUp, RestorePosition, SavePosition, sys::position,
+        MoveDown, MoveLeft, MoveRight, MoveTo, MoveToColumn, MoveToRow, MoveUp, RestorePosition,
+        SavePosition, sys::position,
     };
+
+    #[test]
+    fn test_move_to_max_position_ansi() {
+        let mut buf = String::new();
+        MoveTo(u16::MAX, u16::MAX).write_ansi(&mut buf).unwrap();
+        assert_eq!(buf, "\x1B[65536;65536H");
+    }
+
+    #[test]
+    fn test_move_to_column_and_row_max_ansi() {
+        let mut buf = String::new();
+        MoveToColumn(u16::MAX).write_ansi(&mut buf).unwrap();
+        MoveToRow(u16::MAX).write_ansi(&mut buf).unwrap();
+        assert_eq!(buf, "\x1B[65536G\x1B[65536d");
+    }
 
     // Test is disabled, because it's failing on Travis
     #[test]
