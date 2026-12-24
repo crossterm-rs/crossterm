@@ -24,4 +24,4 @@ mod windows;
 #[cfg(unix)]
 pub mod file_descriptor;
 #[cfg(unix)]
-mod unix;
+pub(crate) mod unix;

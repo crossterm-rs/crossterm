@@ -85,18 +85,15 @@ fn read_position_raw(out: &mut dyn Write) -> io::Result<(u16, u16)> {
 #[cfg(test)]
 mod tests {
     use std::{
-        ffi::OsStr,
         fs::File,
         io::{self, BufWriter, Read, Write},
-        os::unix::{ffi::OsStrExt, process::CommandExt},
         path::{Path, PathBuf},
-        process::{Command, Stdio},
+        process::Stdio,
         time::{Duration, Instant},
     };
 
-    use rustix::{
-        process::setsid,
-        pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
+    use crate::terminal::sys::unix::tests::{
+        assert_no_controlling_terminal, child_test, detach_controlling_terminal, terminal_with_size,
     };
 
     const QUERY: &[u8] = b"\x1B[6n";
@@ -114,7 +111,7 @@ mod tests {
     /// private PTY on stdin.
     #[test]
     fn position_to_writes_to_chosen_writer_and_reads_reply() {
-        let (pty, terminal) = private_terminal();
+        let (pty, terminal) = terminal_with_size();
         let query_path = unique_query_path("writer");
         let raw_query_path = unique_query_path("raw");
         let _ = std::fs::remove_file(&query_path);
@@ -162,7 +159,7 @@ mod tests {
     /// Verify that `position()` still writes its query to stdout, as before.
     #[test]
     fn position_writes_query_to_stdout() {
-        let (pty, terminal) = private_terminal();
+        let (pty, terminal) = terminal_with_size();
         let mut command = child_test("cursor::sys::unix::tests::check_position_writes_to_stdout");
         command
             .arg("--nocapture")
@@ -281,42 +278,6 @@ mod tests {
         assert!(!crate::terminal::is_raw_mode_enabled().unwrap());
 
         println!("position checked");
-    }
-
-    // Launch only the named assertion test in this same binary. It is ignored during normal runs
-    // because its parent must configure the child descriptors and session.
-    fn child_test(test_name: &str) -> Command {
-        let executable = std::env::current_exe().unwrap();
-        let mut child = Command::new(executable);
-        child.args(["--ignored", "--exact", test_name]);
-        child
-    }
-
-    // Verify that setsid detached the child from any controlling terminal. Otherwise /dev/tty could
-    // serve the event reader instead of the private PTY on stdin.
-    fn assert_no_controlling_terminal() {
-        let tty = File::open("/dev/tty");
-        assert!(tty.is_err(), "setsid must detach the controlling terminal");
-    }
-
-    // Configure a pre-exec hook that starts the child in a new session without a controlling
-    // terminal.
-    fn detach_controlling_terminal(child: &mut Command) {
-        // SAFETY: The pre_exec hook only calls async-signal-safe setsid.
-        unsafe {
-            child.pre_exec(|| setsid().map(|_| ()).map_err(std::io::Error::from));
-        }
-    }
-
-    // Create a private terminal. The parent keeps the PTY master open until the child exits.
-    fn private_terminal() -> (rustix::fd::OwnedFd, File) {
-        let pty = openpt(OpenptFlags::RDWR).unwrap();
-        grantpt(&pty).unwrap();
-        unlockpt(&pty).unwrap();
-        let name = ptsname(&pty, Vec::new()).unwrap();
-        let path = Path::new(OsStr::from_bytes(name.to_bytes()));
-        let terminal = File::options().read(true).write(true).open(path).unwrap();
-        (pty, terminal)
     }
 
     fn unique_query_path(name: &str) -> PathBuf {
