@@ -19,6 +19,11 @@ and hit this problem or need this change. Then, in the pull request:
 You must understand the change and answer review comments yourself. Open one pull request at a time
 until it has been reviewed.
 
+For bulk or complex changes, discuss the idea first in the [#crossterm] channel on the
+[Ratatui Discord].
+
+If you use AI tools, read the [AI policy](../AI-POLICY.md) too.
+
 ## Code Style
 
 ### Formatting
@@ -193,3 +198,6 @@ Run the advisory Clippy check locally with:
 ```sh
 rustup run beta cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
+
+[#crossterm]: https://discord.com/channels/1070692720437383208/1580943262062084137
+[Ratatui Discord]: https://discord.gg/pMCEU9hNEj
