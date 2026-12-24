@@ -373,6 +373,7 @@ impl Command for DisableAlternateScrollMode {
 /// Different ways to clear the terminal buffer.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
+#[non_exhaustive]
 pub enum ClearType {
     /// All cells.
     All,
@@ -386,6 +387,10 @@ pub enum ClearType {
     CurrentLine,
     /// All cells from the cursor position until the new line.
     UntilNewLine,
+    /// All cells from the start of the line up to and including the cursor position.
+    ///
+    /// The cursor does not move.
+    FromLineStart,
 }
 
 /// A command that scrolls the terminal screen a given number of rows up.
@@ -451,6 +456,7 @@ impl Command for Clear {
             ClearType::FromCursorUp => csi!("1J"),
             ClearType::CurrentLine => csi!("2K"),
             ClearType::UntilNewLine => csi!("K"),
+            ClearType::FromLineStart => csi!("1K"),
         })
     }
 
@@ -626,6 +632,17 @@ mod tests {
     use crate::execute;
 
     use super::*;
+
+    #[test]
+    fn clear_from_line_start_writes_erase_to_line_start() {
+        let mut output = String::new();
+
+        Clear(ClearType::FromLineStart)
+            .write_ansi(&mut output)
+            .unwrap();
+
+        assert_eq!(output, "\x1B[1K");
+    }
 
     // Test is disabled, because it's failing on Travis CI
     #[test]
