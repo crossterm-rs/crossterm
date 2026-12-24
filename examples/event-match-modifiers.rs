@@ -44,9 +44,9 @@ fn match_event(event: impl Into<Event>) {
 }
 
 fn main() {
-    match_event(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
-    match_event(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
-    match_event(KeyEvent::new(KeyCode::Delete, KeyModifiers::ALT));
+    match_event(KeyEvent::ctrl('z'));
+    match_event(KeyEvent::shift(KeyCode::Left));
+    match_event(KeyEvent::alt(KeyCode::Delete));
     match_event(KeyEvent::new(
         KeyCode::Right,
         KeyModifiers::ALT | KeyModifiers::SHIFT,

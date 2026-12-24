@@ -196,7 +196,7 @@ fn flush_primary_device_attributes(timeout: std::time::Duration) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         ffi::OsStr,
         fs::File,
@@ -495,7 +495,7 @@ mod tests {
 
     // Launch only the named assertion test in this same binary. It is ignored during normal runs
     // because its parent must configure the child descriptors and session.
-    fn child_test(test_name: &str) -> Command {
+    pub(crate) fn child_test(test_name: &str) -> Command {
         let executable = std::env::current_exe().unwrap();
         let mut child = Command::new(executable);
         child.args(["--ignored", "--exact", test_name]);
@@ -505,7 +505,7 @@ mod tests {
     // Verify that setsid detached the child from any controlling terminal. Otherwise /dev/tty could
     // satisfy the size query and hide a broken standard-descriptor fallback. A failure here
     // indicates subprocess setup failure, before testing size lookup.
-    fn assert_no_controlling_terminal() {
+    pub(crate) fn assert_no_controlling_terminal() {
         let tty = File::open("/dev/tty");
         assert!(tty.is_err(), "setsid must detach the controlling terminal");
     }
@@ -513,7 +513,7 @@ mod tests {
     // Configure a pre-exec hook that starts the child in a new session without a controlling
     // terminal. The parent session stays unchanged. The /dev/tty test explicitly acquires its
     // private terminal in the child after exec.
-    fn detach_controlling_terminal(child: &mut Command) {
+    pub(crate) fn detach_controlling_terminal(child: &mut Command) {
         // SAFETY: The pre_exec hook only calls async-signal-safe setsid.
         unsafe {
             child.pre_exec(|| setsid().map(|_| ()).map_err(std::io::Error::from));
@@ -523,7 +523,7 @@ mod tests {
     // Create a private terminal with known cell and pixel dimensions. The parent must keep the PTY
     // open until the child exits. Opening the endpoint here lets descriptor tests inherit it
     // without opening a terminal device in the child's new session.
-    fn terminal_with_size() -> (rustix::fd::OwnedFd, File) {
+    pub(crate) fn terminal_with_size() -> (rustix::fd::OwnedFd, File) {
         let pty = openpt(OpenptFlags::RDWR).unwrap();
         grantpt(&pty).unwrap();
         unlockpt(&pty).unwrap();

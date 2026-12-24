@@ -51,7 +51,7 @@ use crate::{Command, csi, impl_display};
 pub(crate) mod sys;
 
 #[cfg(feature = "events")]
-pub use sys::position;
+pub use sys::{position, position_to};
 
 /// A command that moves the terminal cursor to the given position (column, row).
 ///

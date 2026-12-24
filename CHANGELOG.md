@@ -28,6 +28,9 @@
   Ctrl+`7`, and `0x1F` for Ctrl+`/`, so those keys are now reported as the punctuation too, unless
   the terminal uses the kitty keyboard protocol. Update shortcuts that match the digits, or match
   both if you also support older crossterm versions.
+- Reject `ansi_(value)` and `rgb_(r,g,b)` color strings with missing, extra or misplaced
+  parentheses when deserializing with serde, such as `ansi_(5` or `5)ansi_(`. These used to be read
+  as valid colors.
 
 ## Added ⭐
 
@@ -35,8 +38,16 @@
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
+- Add `MouseButton::Back` and `MouseButton::Forward` for the side buttons on a mouse, also called X1
+  and X2 (#1117). They are reported on Unix, in terminals that send them. Before, they were dropped.
+- Add `KeyEvent::ctrl`, `KeyEvent::alt` and `KeyEvent::shift`, which take a character or a
+  `KeyCode`, and implement `From<char>` for `KeyEvent` and `KeyCode`. For example,
+  `key == KeyEvent::ctrl('c')`.
 - Implement `Ord` for `Event` and the types it contains, so they can be used as `BTreeMap` and
   `BTreeSet` keys (#951).
+- Add `cursor::position_to` to send the cursor position query to a caller-chosen writer on Unix
+  instead of stdout. `cursor::position` writes to stdout as before, and on Windows `position_to`
+  reads the console position and ignores the writer (#1231).
 
 ## Changed ⚙️
 
@@ -46,6 +57,9 @@
 
 - Report terminal hangup as `UnexpectedEof`, including Linux PTY reads that return `EIO`
   while the terminal is closing. `EventStream` reports EOF once and then ends.
+- Fix `terminal::size` and `Event::Resize` on Windows reporting `65535` when the console reports
+  a zero or negative dimension, such as a zero-height window (#578, #786). Negative dimensions now
+  report `0`.
 - Fix Shift+F1 to Shift+F12 and Shift+Delete being dropped on Unix in iTerm2 when
   `KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS` is enabled.
 - Fix `event::poll` failing with `EINVAL` on macOS when given a very long timeout, such as
@@ -98,6 +112,9 @@
   not the device attributes query sent with it (#1133).
 - Fix keypad Enter being dropped on Unix when the terminal is in application keypad mode. It is now
   `KeyCode::Enter` with `KeyEventState::KEYPAD` (#1141).
+- Fix `SetUnderlineColor` returning an error, and `SetStyle` with an underline color panicking, on
+  legacy Windows consoles without ANSI support. The underline color is now ignored there, like
+  attributes (#831).
 
 # Version 0.29
 

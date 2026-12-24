@@ -49,8 +49,13 @@ bitflags! {
 
 /// Represents a key event.
 ///
-/// Build one with [`KeyEvent::new`] and the `with_*` methods. More fields may be added in minor
-/// releases, so struct literals and exhaustive patterns are not available outside crossterm.
+/// Build one with:
+///
+/// - [`KeyEvent::ctrl`], [`KeyEvent::alt`] or [`KeyEvent::shift`] for one modifier, such as
+///   `KeyEvent::ctrl('c')` or `KeyEvent::shift(KeyCode::Tab)`
+/// - `From<char>` or `From<KeyCode>` for no modifiers, such as `'q'.into()`
+/// - [`KeyEvent::new`] for any modifiers, which is also `const`
+/// - [`KeyEvent::with_kind`] and [`KeyEvent::with_state`] to change the kind and state
 ///
 /// # Keys that terminals can't tell apart
 ///
@@ -73,6 +78,40 @@ bitflags! {
 /// The exact keys depend on the terminal, and some terminals send nothing for some of them. To tell
 /// them apart, enable [`KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES`] with
 /// [`PushKeyboardEnhancementFlags`] in terminals that support it.
+///
+/// # Shift and letter case
+///
+/// A key event reflects what the terminal sent, not exactly which keys were pressed. Most
+/// terminals send Shift+`c` as the character `C`, so crossterm reports [`KeyCode::Char`] with the
+/// typed character, and adds [`KeyModifiers::SHIFT`] to any uppercase letter. With Caps Lock on,
+/// `c` is also sent as `C`, so it's reported the same way as Shift+`c`.
+///
+/// Equality and ordering ignore this difference for ASCII letters, so `Char('c')` with SHIFT equals
+/// `Char('C')`. To match a key whether or not Shift is held, compare both cases:
+///
+/// ```
+/// use crossterm::event::KeyEvent;
+///
+/// # let key = KeyEvent::from('C');
+/// if key == KeyEvent::from('c') || key == KeyEvent::from('C') {
+///     // ...
+/// }
+/// ```
+///
+/// [`KeyEvent::ctrl`], [`KeyEvent::alt`], [`KeyEvent::shift`] and `KeyEvent::from(char)` build key
+/// presses in this form, with an empty [`state`](Self::state). `==` compares every field, so such a
+/// key doesn't equal a release or repeat event. With the kitty keyboard protocol enabled, it also
+/// doesn't equal a key pressed while Caps Lock or Num Lock is on. To check for a shortcut, match the
+/// code and modifiers:
+///
+/// ```
+/// use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers};
+///
+/// # let key = KeyEvent::ctrl('c').with_state(KeyEventState::NUM_LOCK);
+/// if key.is_press() && key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
+///     // ...
+/// }
+/// ```
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
@@ -119,6 +158,68 @@ impl KeyEvent {
             kind: KeyEventKind::Press,
             state: KeyEventState::empty(),
         }
+    }
+
+    /// Creates a key press event for Ctrl plus a character or [`KeyCode`].
+    ///
+    /// Use a lowercase letter for the usual shortcut, such as `KeyEvent::ctrl('c')` for Ctrl-C. An
+    /// uppercase letter adds Shift, so `KeyEvent::ctrl('C')` is Ctrl+Shift+C, which many Unix
+    /// terminals send as plain Ctrl+c. For other combinations of modifiers, use [`KeyEvent::new`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    ///
+    /// let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    /// assert_eq!(key, KeyEvent::ctrl('c'));
+    ///
+    /// let key = KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL);
+    /// assert_eq!(key, KeyEvent::ctrl(KeyCode::Left));
+    /// ```
+    pub fn ctrl(code: impl Into<KeyCode>) -> KeyEvent {
+        KeyEvent::new(code.into(), KeyModifiers::CONTROL).with_shift_applied()
+    }
+
+    /// Creates a key press event for Alt plus a character or [`KeyCode`].
+    ///
+    /// An uppercase letter adds Shift, so `KeyEvent::alt('X')` is Alt+Shift+X. For other
+    /// combinations of modifiers, use [`KeyEvent::new`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    ///
+    /// let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+    /// assert_eq!(key, KeyEvent::alt(KeyCode::Enter));
+    /// ```
+    pub fn alt(code: impl Into<KeyCode>) -> KeyEvent {
+        KeyEvent::new(code.into(), KeyModifiers::ALT).with_shift_applied()
+    }
+
+    /// Creates a key press event for Shift plus a letter or [`KeyCode`].
+    ///
+    /// Letters become uppercase and [`KeyCode::Tab`] becomes [`KeyCode::BackTab`], which is how
+    /// crossterm usually reports those keys.
+    ///
+    /// Don't use this for a symbol such as `!`. Which key types a symbol depends on the keyboard
+    /// layout. Many terminals send the symbol without Shift, but Windows reports
+    /// [`KeyModifiers::SHIFT`] with it. To work with both, check that the code is
+    /// `KeyCode::Char('!')` without comparing modifiers.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    ///
+    /// assert_eq!(KeyEvent::shift('d'), KeyEvent::from('D'));
+    ///
+    /// let shift_tab = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
+    /// assert_eq!(KeyEvent::shift(KeyCode::Tab), shift_tab);
+    /// ```
+    pub fn shift(code: impl Into<KeyCode>) -> KeyEvent {
+        KeyEvent::new(code.into(), KeyModifiers::SHIFT).with_shift_applied()
     }
 
     /// Creates a key event with the given code, modifiers and kind, and an empty state.
@@ -183,6 +284,33 @@ impl KeyEvent {
         self
     }
 
+    // Makes the code and `KeyModifiers::SHIFT` agree, in the form the parsers usually report, so
+    // that a constructed key equals the event crossterm reads. See "Shift and letter case" on
+    // `KeyEvent`.
+    //
+    // Unlike `normalize_case`, this covers non-ASCII letters and Shift+Tab, which the parsers
+    // report as `BackTab`.
+    fn with_shift_applied(mut self) -> KeyEvent {
+        let shift = self.modifiers.contains(KeyModifiers::SHIFT);
+        match self.code {
+            KeyCode::Char(c) if c.is_uppercase() => self.modifiers.insert(KeyModifiers::SHIFT),
+            KeyCode::Char(c) if shift => {
+                // Use the uppercase letter only when it's a single character. Some letters
+                // uppercase to several characters (`'ß'` to "SS", `'ﬄ'` to "FFL"), which
+                // `KeyCode::Char` can't hold. Keep the letter with SHIFT, as a terminal reports
+                // the key when it doesn't send the shifted character. Shift+ß types `?` on a
+                // German keyboard, so no key press produces "SS".
+                let mut uppercase = c.to_uppercase();
+                if let (Some(c), None) = (uppercase.next(), uppercase.next()) {
+                    self.code = KeyCode::Char(c);
+                }
+            }
+            KeyCode::Tab if shift => self.code = KeyCode::BackTab,
+            _ => {}
+        }
+        self
+    }
+
     // modifies the KeyEvent,
     // so that KeyModifiers::SHIFT is present iff
     // an uppercase char is present.
@@ -213,6 +341,24 @@ impl KeyEvent {
     /// Returns whether the key event is a repeat event.
     pub fn is_repeat(&self) -> bool {
         matches!(self.kind, KeyEventKind::Repeat)
+    }
+}
+
+impl From<char> for KeyEvent {
+    /// Creates a key press event for a character.
+    ///
+    /// An uppercase letter adds [`KeyModifiers::SHIFT`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    ///
+    /// let key = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
+    /// assert_eq!(key, 'q'.into());
+    /// ```
+    fn from(c: char) -> Self {
+        KeyEvent::from(KeyCode::Char(c)).with_shift_applied()
     }
 }
 
@@ -349,6 +495,70 @@ mod tests {
         assert_ne!(lesser, greater);
         assert_eq!(lesser.cmp(&greater), Ordering::Less);
         assert_eq!(greater.cmp(&lesser), Ordering::Greater);
+    }
+
+    #[test]
+    fn equality_compares_lock_state() {
+        let with_num_lock = KeyEvent::ctrl('c').with_state(KeyEventState::NUM_LOCK);
+        assert_ne!(with_num_lock, KeyEvent::ctrl('c'));
+    }
+
+    // These compare the fields, because `KeyEvent` equality ignores ASCII case differences.
+
+    #[test]
+    fn ctrl_accepts_char_and_key_code() {
+        let ctrl_c = KeyEvent::ctrl('c');
+        assert_eq!(ctrl_c.code, KeyCode::Char('c'));
+        assert_eq!(ctrl_c.modifiers, KeyModifiers::CONTROL);
+        assert_eq!(ctrl_c.kind, KeyEventKind::Press);
+        assert_eq!(ctrl_c.state, KeyEventState::NONE);
+
+        let ctrl_left = KeyEvent::ctrl(KeyCode::Left);
+        assert_eq!(ctrl_left.code, KeyCode::Left);
+        assert_eq!(ctrl_left.modifiers, KeyModifiers::CONTROL);
+    }
+
+    #[test]
+    fn ctrl_uppercase_adds_shift() {
+        let key = KeyEvent::ctrl('C');
+        assert_eq!(key.code, KeyCode::Char('C'));
+        assert_eq!(key.modifiers, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    }
+
+    #[test]
+    fn alt_uppercase_adds_shift() {
+        let key = KeyEvent::alt('X');
+        assert_eq!(key.code, KeyCode::Char('X'));
+        assert_eq!(key.modifiers, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    }
+
+    #[rstest]
+    #[case('d', 'D')]
+    #[case('D', 'D')]
+    #[case('ž', 'Ž')]
+    #[case::uppercase_is_two_characters('ß', 'ß')]
+    fn shift_uppercases_letters(#[case] c: char, #[case] expected: char) {
+        let key = KeyEvent::shift(c);
+        assert_eq!(key.code, KeyCode::Char(expected));
+        assert_eq!(key.modifiers, KeyModifiers::SHIFT);
+    }
+
+    #[test]
+    fn shift_tab_is_back_tab() {
+        let key = KeyEvent::shift(KeyCode::Tab);
+        assert_eq!(key.code, KeyCode::BackTab);
+        assert_eq!(key.modifiers, KeyModifiers::SHIFT);
+    }
+
+    #[rstest]
+    #[case('q', KeyModifiers::NONE)]
+    #[case('!', KeyModifiers::NONE)]
+    #[case('Q', KeyModifiers::SHIFT)]
+    #[case('Ž', KeyModifiers::SHIFT)]
+    fn from_char_adds_shift_to_uppercase(#[case] c: char, #[case] modifiers: KeyModifiers) {
+        let key = KeyEvent::from(c);
+        assert_eq!(key.code, KeyCode::Char(c));
+        assert_eq!(key.modifiers, modifiers);
     }
 
     #[test]

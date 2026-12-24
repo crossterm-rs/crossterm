@@ -15,6 +15,7 @@ use crate::event::{
     sys::windows::parse::{handle_key_event, handle_mouse_event},
     timeout::PollTimeout,
 };
+use crate::terminal::sys::console_dimension;
 
 pub(crate) struct WindowsEventSource {
     console: Console,
@@ -63,14 +64,10 @@ impl EventSource for WindowsEventSource {
 
                             mouse_event
                         }
-                        InputRecord::WindowBufferSizeEvent(record) => {
-                            // windows starts counting at 0, unix at 1, add one to replicate unix
-                            // behaviour.
-                            Some(Event::Resize(
-                                (record.size.x as i32 + 1) as u16,
-                                (record.size.y as i32 + 1) as u16,
-                            ))
-                        }
+                        InputRecord::WindowBufferSizeEvent(record) => Some(Event::Resize(
+                            console_dimension(record.size.x),
+                            console_dimension(record.size.y),
+                        )),
                         InputRecord::FocusEvent(record) => {
                             let event = if record.set_focus {
                                 Event::FocusGained

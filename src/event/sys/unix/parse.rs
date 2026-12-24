@@ -799,9 +799,13 @@ fn parse_cb(cb: u8) -> io::Result<(MouseEventKind, KeyModifiers)> {
         (0, false) => MouseEventKind::Down(MouseButton::Left),
         (1, false) => MouseEventKind::Down(MouseButton::Middle),
         (2, false) => MouseEventKind::Down(MouseButton::Right),
+        (8, false) => MouseEventKind::Down(MouseButton::Back),
+        (9, false) => MouseEventKind::Down(MouseButton::Forward),
         (0, true) => MouseEventKind::Drag(MouseButton::Left),
         (1, true) => MouseEventKind::Drag(MouseButton::Middle),
         (2, true) => MouseEventKind::Drag(MouseButton::Right),
+        (8, true) => MouseEventKind::Drag(MouseButton::Back),
+        (9, true) => MouseEventKind::Drag(MouseButton::Forward),
         (3, false) => MouseEventKind::Up(MouseButton::Left),
         (3, true) | (4, true) | (5, true) => MouseEventKind::Moved,
         (4, false) => MouseEventKind::ScrollUp,
@@ -904,10 +908,7 @@ mod tests {
     fn test_alt_key() {
         assert_eq!(
             parse_event(b"\x1Bc", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('c'),
-                KeyModifiers::ALT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::alt('c')))),
         );
     }
 
@@ -941,10 +942,7 @@ mod tests {
     fn test_ctrl_special_chars(#[case] sequence: &[u8], #[case] expected: char) {
         assert_eq!(
             parse_event(sequence, false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char(expected),
-                KeyModifiers::CONTROL
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::ctrl(expected)))),
         );
     }
 
@@ -968,9 +966,8 @@ mod tests {
         // parse_csi_modifier_key_code
         assert_eq!(
             parse_event(b"\x1B[2D", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Left,
-                KeyModifiers::SHIFT
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::Left
             ))))
         );
 
@@ -1025,10 +1022,7 @@ mod tests {
         // parse_utf8_char
         assert_eq!(
             parse_event("Ž".as_bytes(), false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('Ž'),
-                KeyModifiers::SHIFT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift('Ž')))),
         );
     }
 
@@ -1070,9 +1064,8 @@ mod tests {
     fn test_parse_csi_modifier_key_code() {
         assert_eq!(
             parse_csi_modifier_key_code(b"\x1B[2D").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Left,
-                KeyModifiers::SHIFT
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::Left
             )))),
         );
     }
@@ -1193,9 +1186,8 @@ mod tests {
     fn test_parse_csi_special_key_code_multiple_values_not_supported() {
         assert_eq!(
             parse_csi_special_key_code(b"\x1B[3;2~").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Delete,
-                KeyModifiers::SHIFT
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::Delete
             )))),
         );
     }
@@ -1376,6 +1368,22 @@ mod tests {
         );
     }
 
+    // Buttons 8 and 9 are sent as 128 and 129, and dragging adds 32.
+    #[rstest]
+    #[case::back_down(b"\x1B[<128;20;10M", MouseEventKind::Down(MouseButton::Back))]
+    #[case::back_drag(b"\x1B[<160;20;10M", MouseEventKind::Drag(MouseButton::Back))]
+    #[case::back_up(b"\x1B[<128;20;10m", MouseEventKind::Up(MouseButton::Back))]
+    #[case::forward_down(b"\x1B[<129;20;10M", MouseEventKind::Down(MouseButton::Forward))]
+    #[case::forward_drag(b"\x1B[<161;20;10M", MouseEventKind::Drag(MouseButton::Forward))]
+    #[case::forward_up(b"\x1B[<129;20;10m", MouseEventKind::Up(MouseButton::Forward))]
+    fn test_parse_csi_sgr_mouse_side_buttons(#[case] bytes: &[u8], #[case] kind: MouseEventKind) {
+        let expected = MouseEvent::new(kind, 19, 9, KeyModifiers::NONE);
+        assert_eq!(
+            parse_csi_sgr_mouse(bytes).unwrap(),
+            Some(InternalEvent::Event(Event::Mouse(expected)))
+        );
+    }
+
     // https://www.php.net/manual/en/reference.pcre.pattern.modifiers.php#54805
     #[rstest]
     #[case::ascii(b"a", 'a')]
@@ -1414,10 +1422,7 @@ mod tests {
     fn test_parse_char_event_uppercase() {
         assert_eq!(
             parse_event(b"C", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('C'),
-                KeyModifiers::SHIFT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift('C')))),
         );
     }
 
@@ -1432,10 +1437,7 @@ mod tests {
         );
         assert_eq!(
             parse_csi_u_encoded_key_code(b"\x1B[97;2u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('A'),
-                KeyModifiers::SHIFT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift('A')))),
         );
         assert_eq!(
             parse_csi_u_encoded_key_code(b"\x1B[97;7u").unwrap(),
@@ -1641,18 +1643,12 @@ mod tests {
         assert_eq!(
             // A-S-9 is equivalent to A-(
             parse_event(b"\x1B[57:40;4u", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('('),
-                KeyModifiers::ALT,
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::alt('(')))),
         );
         assert_eq!(
             // A-S-minus is equivalent to A-_
             parse_event(b"\x1B[45:95;4u", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('_'),
-                KeyModifiers::ALT,
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::alt('_')))),
         );
     }
 
@@ -1701,23 +1697,20 @@ mod tests {
         // xterm modifyOtherKeys: CSI 27 ; modifiers ; codepoint ~
         assert_eq!(
             parse_event(b"\x1B[27;5;13~", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Enter,
-                KeyModifiers::CONTROL,
+            Some(InternalEvent::Event(Event::Key(KeyEvent::ctrl(
+                KeyCode::Enter
             )))),
         );
         assert_eq!(
             parse_event(b"\x1B[27;5;127~", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Backspace,
-                KeyModifiers::CONTROL,
+            Some(InternalEvent::Event(Event::Key(KeyEvent::ctrl(
+                KeyCode::Backspace
             )))),
         );
         assert_eq!(
             parse_event(b"\x1B[27;2;9~", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::BackTab,
-                KeyModifiers::SHIFT,
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::BackTab
             )))),
         );
         assert_eq!(
