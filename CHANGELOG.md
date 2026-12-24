@@ -101,6 +101,9 @@
   not the device attributes query sent with it (#1133).
 - Fix keypad Enter being dropped on Unix when the terminal is in application keypad mode. It is now
   `KeyCode::Enter` with `KeyEventState::KEYPAD` (#1141).
+- Fix `SetUnderlineColor` returning an error, and `SetStyle` with an underline color panicking, on
+  legacy Windows consoles without ANSI support. The underline color is now ignored there, like
+  attributes (#831).
 
 # Version 0.29
 
