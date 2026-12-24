@@ -93,18 +93,9 @@ issues, then feel free to add it to the above list - I really would appreciate i
 ## Getting Started
 _see the [examples directory](examples/) and [documentation](https://docs.rs/crossterm/) for more advanced examples._
 
-<details>
-<summary>
-Click to show Cargo.toml.
-</summary>
-
-```toml
-[dependencies]
-crossterm = "0.27"
+```sh
+cargo add crossterm
 ```
-
-</details>
-<p></p>
 
 ```rust
 use std::io::{stdout, Write};
@@ -141,10 +132,10 @@ Checkout this [list](https://docs.rs/crossterm/latest/crossterm/index.html#suppo
 
 ### Feature Flags
 
-```toml
-[dependencies.crossterm]
-version = "0.27"
-features = ["event-stream"] 
+Enable optional features when adding the crate, for example:
+
+```sh
+cargo add crossterm --features event-stream
 ```
 
 | Feature        | Description                                  |
@@ -152,11 +143,10 @@ features = ["event-stream"]
 | `event-stream` | `futures::Stream` producing `Result<Event>`. |
 | `serde`        | (De)serializing of events.                   |
 | `events`        | Reading input/system events (enabled by default) |
-| `filedescriptor` | Use raw filedescriptor for all events rather than mio dependency |
 | `osc52`        | Enables crossterm::clipboard                 |
 
 
-To use crossterm as a very thin layer you can disable the `events` feature or use `filedescriptor` feature. 
+To use crossterm as a very thin layer you can disable the `events` feature.
 This can disable `mio` / `signal-hook` / `signal-hook-mio` dependencies.
 
 ### Dependency Justification
