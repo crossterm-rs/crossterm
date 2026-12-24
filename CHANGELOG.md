@@ -47,6 +47,9 @@
 
 ## Fixed 🐛
 
+- Fix `terminal::size` and `Event::Resize` on Windows reporting `65535` when the console reports
+  a zero or negative dimension, such as a zero-height window (#578, #786). Negative dimensions now
+  report `0`.
 - Fix Shift+F1 to Shift+F12 and Shift+Delete being dropped on Unix in iTerm2 when
   `KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS` is enabled.
 - Fix `event::poll` failing with `EINVAL` on macOS when given a very long timeout, such as

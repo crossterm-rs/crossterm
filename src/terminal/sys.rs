@@ -7,6 +7,8 @@ pub use self::unix::supports_keyboard_enhancement;
 pub(crate) use self::unix::{
     disable_raw_mode, enable_raw_mode, is_raw_mode_enabled, size, window_size,
 };
+#[cfg(all(windows, feature = "events"))]
+pub(crate) use self::windows::console_dimension;
 #[cfg(windows)]
 #[cfg(feature = "events")]
 pub use self::windows::supports_keyboard_enhancement;

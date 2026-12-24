@@ -54,11 +54,16 @@ pub(crate) fn disable_raw_mode() -> std::io::Result<()> {
 
 pub(crate) fn size() -> io::Result<(u16, u16)> {
     let terminal_size = ScreenBuffer::current()?.info()?.terminal_size();
-    // windows starts counting at 0, unix at 1, add one to replicated unix behaviour.
     Ok((
-        (terminal_size.width + 1) as u16,
-        (terminal_size.height + 1) as u16,
+        console_dimension(terminal_size.width),
+        console_dimension(terminal_size.height),
     ))
+}
+
+/// Converts a zero-based console dimension to the one-based value crossterm reports.
+/// Windows can report a negative size when the console window height is zero.
+pub(crate) fn console_dimension(value: i16) -> u16 {
+    (i32::from(value) + 1).max(0) as u16
 }
 
 pub(crate) fn window_size() -> io::Result<WindowSize> {
@@ -368,7 +373,19 @@ mod tests {
     use serial_test::serial;
     use winapi::um::wincon::GetConsoleTitleW;
 
-    use super::{scroll_down, scroll_up, set_size, set_window_title, size, temp_screen_buffer};
+    use super::{
+        console_dimension, scroll_down, scroll_up, set_size, set_window_title, size,
+        temp_screen_buffer,
+    };
+
+    #[test]
+    fn negative_console_dimensions_clamp_to_zero() {
+        assert_eq!(console_dimension(-2), 0);
+        assert_eq!(console_dimension(-1), 0);
+        assert_eq!(console_dimension(0), 1);
+        assert_eq!(console_dimension(79), 80);
+        assert_eq!(console_dimension(i16::MAX), 32768);
+    }
 
     #[test]
     #[serial]
