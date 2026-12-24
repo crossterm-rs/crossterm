@@ -57,9 +57,6 @@ bitflags! {
 /// - [`KeyEvent::new`] for any modifiers, which is also `const`
 /// - [`KeyEvent::with_kind`] and [`KeyEvent::with_state`] to change the kind and state
 ///
-/// `KeyEvent` is `#[non_exhaustive]`, so later releases can add fields. Other crates therefore
-/// can't build one with a struct literal or match it without `..`.
-///
 /// # Keys that terminals can't tell apart
 ///
 /// On Unix, many terminals send the same bytes for different keys. crossterm then reports only one
