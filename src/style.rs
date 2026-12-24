@@ -178,13 +178,15 @@ pub fn available_color_count() -> u16 {
     }
 
     const DEFAULT: u16 = 8;
-    env::var("COLORTERM")
-        .or_else(|_| env::var("TERM"))
-        .map_or(DEFAULT, |x| match x {
-            _ if x.contains("24bit") || x.contains("truecolor") => u16::MAX,
-            _ if x.contains("256") => 256,
-            _ => DEFAULT,
-        })
+    let vars = [env::var("COLORTERM"), env::var("TERM")];
+    let values = || vars.iter().flatten();
+    if values().any(|x| x.contains("24bit") || x.contains("truecolor")) {
+        u16::MAX
+    } else if values().any(|x| x.contains("256")) {
+        256
+    } else {
+        DEFAULT
+    }
 }
 
 /// Forces colored output on or off globally, overriding NO_COLOR.
@@ -641,6 +643,22 @@ mod tests {
                 assert_eq!(256u16, available_color_count());
             },
         );
+    }
+
+    #[test]
+    fn term_256color_with_non_color_colorterm() {
+        skip_windows_ansi_supported!();
+        for colorterm in ["", "1", "yes"] {
+            temp_env::with_vars(
+                [
+                    ("COLORTERM", Some(colorterm)),
+                    ("TERM", Some("xterm-256color")),
+                ],
+                || {
+                    assert_eq!(256u16, available_color_count(), "COLORTERM={colorterm:?}");
+                },
+            );
+        }
     }
 
     #[test]
