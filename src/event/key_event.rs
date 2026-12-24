@@ -485,6 +485,12 @@ mod tests {
         assert_eq!(greater.cmp(&lesser), Ordering::Greater);
     }
 
+    #[test]
+    fn equality_compares_lock_state() {
+        let with_num_lock = KeyEvent::ctrl('c').with_state(KeyEventState::NUM_LOCK);
+        assert_ne!(with_num_lock, KeyEvent::ctrl('c'));
+    }
+
     // These compare the fields, because `KeyEvent` equality ignores ASCII case differences.
 
     #[test]
