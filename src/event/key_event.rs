@@ -165,8 +165,9 @@ impl KeyEvent {
 
     /// Creates a key press event for Ctrl plus a character or [`KeyCode`].
     ///
-    /// An uppercase letter adds Shift, so `KeyEvent::ctrl('C')` is Ctrl+Shift+C. For other
-    /// combinations of modifiers, use [`KeyEvent::new`].
+    /// Use a lowercase letter for the usual shortcut, such as `KeyEvent::ctrl('c')` for Ctrl-C. An
+    /// uppercase letter adds Shift, so `KeyEvent::ctrl('C')` is Ctrl+Shift+C, which many Unix
+    /// terminals send as plain Ctrl+c. For other combinations of modifiers, use [`KeyEvent::new`].
     ///
     /// # Examples
     ///
