@@ -65,6 +65,9 @@ impl InternalEventReader {
         loop {
             let maybe_event = match event_source.try_read(poll_timeout.leftover()) {
                 Ok(None) => None,
+                // Skips the timeout check below, so that `poll` with a zero timeout still finds
+                // an event queued behind a discarded one.
+                Ok(Some(event)) if filter.discards(&event) => continue,
                 Ok(Some(event)) => {
                     if filter.eval(&event) {
                         Some(event)
@@ -115,8 +118,8 @@ impl InternalEventReader {
 
     /// Attempts to read the first valid `InternalEvent`.
     ///
-    /// This function checks all events in the queue, and stores events that do not match the
-    /// filter in a buffer to be added back to the queue after all items have been evaluated. We
+    /// This function checks all events in the queue, drops those that the filter discards, and
+    /// stores other events that do not match the filter in a buffer to be added back to the queue after all items have been evaluated. We
     /// must buffer non-fulfilling events because, if added directly back to the queue, they would
     /// result in an infinite loop, rechecking events that have already been evaluated against the
     /// filter.
@@ -134,7 +137,9 @@ impl InternalEventReader {
                 break;
             }
 
-            skipped_events.push(event);
+            if !filter.discards(&event) {
+                skipped_events.push(event);
+            }
         }
 
         // push all skipped events back to the event queue
@@ -292,6 +297,43 @@ mod tests {
         assert!(reader.poll(None, &CursorPositionFilter).unwrap());
         assert_eq!(reader.read(&InternalEventFilter).unwrap(), CURSOR_EVENT);
         assert_eq!(reader.read(&InternalEventFilter).unwrap(), SKIPPED_EVENT);
+    }
+
+    #[test]
+    fn test_try_read_drops_discarded_event() {
+        const DISCARDED_EVENT: InternalEvent = InternalEvent::Event(Event::FocusLost);
+        const EVENT: InternalEvent = InternalEvent::Event(Event::Resize(10, 10));
+
+        let mut reader = InternalEventReader {
+            events: vec![DISCARDED_EVENT, EVENT].into(),
+            source: None,
+            skipped_events: Vec::with_capacity(32),
+        };
+
+        assert_eq!(reader.try_read(&DiscardFocusLost), Some(EVENT));
+        assert_eq!(reader.try_read(&InternalEventFilter), None);
+    }
+
+    #[test]
+    fn test_poll_with_zero_timeout_finds_event_behind_discarded_one() {
+        const DISCARDED_EVENT: InternalEvent = InternalEvent::Event(Event::FocusLost);
+        const EVENT: InternalEvent = InternalEvent::Event(Event::Resize(10, 10));
+
+        let source = FakeSource::with_events(&[DISCARDED_EVENT, EVENT]);
+
+        let mut reader = InternalEventReader {
+            events: VecDeque::new(),
+            source: Some(Box::new(source)),
+            skipped_events: Vec::with_capacity(32),
+        };
+
+        assert!(
+            reader
+                .poll(Some(Duration::ZERO), &DiscardFocusLost)
+                .unwrap()
+        );
+        assert_eq!(reader.try_read(&InternalEventFilter), Some(EVENT));
+        assert_eq!(reader.try_read(&InternalEventFilter), None);
     }
 
     #[test]
@@ -453,6 +495,18 @@ mod tests {
         assert_eq!(reader.read(&InternalEventFilter).unwrap(), EVENT);
         assert!(reader.read(&InternalEventFilter).is_err());
         assert_eq!(reader.read(&InternalEventFilter).unwrap(), EVENT);
+    }
+
+    struct DiscardFocusLost;
+
+    impl Filter for DiscardFocusLost {
+        fn eval(&self, event: &InternalEvent) -> bool {
+            !self.discards(event)
+        }
+
+        fn discards(&self, event: &InternalEvent) -> bool {
+            *event == InternalEvent::Event(Event::FocusLost)
+        }
     }
 
     #[derive(Default)]
