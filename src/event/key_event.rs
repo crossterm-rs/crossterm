@@ -205,8 +205,10 @@ impl KeyEvent {
     /// Letters become uppercase and [`KeyCode::Tab`] becomes [`KeyCode::BackTab`], which is how
     /// crossterm usually reports those keys.
     ///
-    /// For a symbol such as `!`, use `KeyEvent::from('!')` instead. Which key types a symbol
-    /// depends on the keyboard layout, and many terminals send the symbol without Shift.
+    /// Don't use this for a symbol such as `!`. Which key types a symbol depends on the keyboard
+    /// layout. Many terminals send the symbol without Shift, but Windows reports
+    /// [`KeyModifiers::SHIFT`] with it. To work with both, check that the code is
+    /// `KeyCode::Char('!')` without comparing modifiers.
     ///
     /// # Examples
     ///
