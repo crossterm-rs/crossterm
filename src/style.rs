@@ -570,7 +570,9 @@ impl_display!(for ResetColor);
 /// Utility function for ANSI parsing in Color and Colored.
 /// Gets the next element of `iter` and tries to parse it as a `u8`.
 fn parse_next_u8<'a>(iter: &mut impl Iterator<Item = &'a str>) -> Option<u8> {
-    iter.next().and_then(|s| s.parse().ok())
+    iter.next()
+        .filter(|s| !s.starts_with('+'))
+        .and_then(|s| s.parse().ok())
 }
 
 #[cfg(test)]

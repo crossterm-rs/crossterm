@@ -276,6 +276,11 @@ mod tests {
     #[case::bg_rgb_blue_out_of_range("48;2;0;2;257")]
     #[case::bg_rgb_trailing_separator("48;2;0;2;25;")]
     #[case::bg_rgb_extra_value("48;2;0;2;25;3")]
+    #[case::fg_signed_target("+38;5;1")]
+    #[case::fg_signed_color_type("38;+5;1")]
+    #[case::fg_indexed_signed_value("38;5;+1")]
+    #[case::bg_rgb_signed_red("48;2;+1;2;3")]
+    #[case::bg_reset_signed("+49")]
     fn test_parse_invalid_ansi_color(#[case] ansi: &str) {
         assert_eq!(Colored::parse_ansi(ansi), None);
     }
