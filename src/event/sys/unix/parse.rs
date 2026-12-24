@@ -65,6 +65,11 @@ pub(crate) fn parse_event(
                                 b'F' => {
                                     Ok(Some(InternalEvent::Event(Event::Key(KeyCode::End.into()))))
                                 }
+                                // Keypad Enter in application keypad mode.
+                                b'M' => Ok(Some(InternalEvent::Event(Event::Key(
+                                    KeyEvent::from(KeyCode::Enter)
+                                        .with_state(KeyEventState::KEYPAD),
+                                )))),
                                 // F1-F4
                                 val @ b'P'..=b'S' => Ok(Some(InternalEvent::Event(Event::Key(
                                     KeyCode::F(1 + val - b'P').into(),
@@ -264,29 +269,12 @@ fn parse_csi_keyboard_enhancement_flags(buffer: &[u8]) -> io::Result<Option<Inte
     assert!(buffer.starts_with(b"\x1B[?")); // ESC [ ?
     assert!(buffer.ends_with(b"u"));
 
-    if buffer.len() < 5 {
-        return Ok(None);
-    }
+    let s = std::str::from_utf8(&buffer[3..buffer.len() - 1])
+        .map_err(|_| could_not_parse_event_error())?;
+    let bits = next_parsed::<u32>(&mut s.split(';'))?;
 
-    let bits = buffer[3];
-    let mut flags = KeyboardEnhancementFlags::empty();
-
-    if bits & 1 != 0 {
-        flags |= KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
-    }
-    if bits & 2 != 0 {
-        flags |= KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
-    }
-    if bits & 4 != 0 {
-        flags |= KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
-    }
-    if bits & 8 != 0 {
-        flags |= KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
-    }
-    // *Note*: this is not yet supported by crossterm.
-    // if bits & 16 != 0 {
-    //     flags |= KeyboardEnhancementFlags::REPORT_ASSOCIATED_TEXT;
-    // }
+    // Drops flags crossterm doesn't support yet, such as 16 (report associated text).
+    let flags = KeyboardEnhancementFlags::from_bits_truncate(bits as u8);
 
     Ok(Some(InternalEvent::KeyboardEnhancementFlags(flags)))
 }
@@ -811,9 +799,13 @@ fn parse_cb(cb: u8) -> io::Result<(MouseEventKind, KeyModifiers)> {
         (0, false) => MouseEventKind::Down(MouseButton::Left),
         (1, false) => MouseEventKind::Down(MouseButton::Middle),
         (2, false) => MouseEventKind::Down(MouseButton::Right),
+        (8, false) => MouseEventKind::Down(MouseButton::Back),
+        (9, false) => MouseEventKind::Down(MouseButton::Forward),
         (0, true) => MouseEventKind::Drag(MouseButton::Left),
         (1, true) => MouseEventKind::Drag(MouseButton::Middle),
         (2, true) => MouseEventKind::Drag(MouseButton::Right),
+        (8, true) => MouseEventKind::Drag(MouseButton::Back),
+        (9, true) => MouseEventKind::Drag(MouseButton::Forward),
         (3, false) => MouseEventKind::Up(MouseButton::Left),
         (3, true) | (4, true) | (5, true) => MouseEventKind::Moved,
         (4, false) => MouseEventKind::ScrollUp,
@@ -1039,6 +1031,16 @@ mod tests {
         assert_eq!(
             parse_event(b"\t", false).unwrap(),
             Some(InternalEvent::Event(Event::Key(KeyCode::Tab.into()))),
+        );
+    }
+
+    #[test]
+    fn test_parse_ss3_keypad_enter() {
+        assert_eq!(
+            parse_event(b"\x1BOM", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::from(KeyCode::Enter).with_state(KeyEventState::KEYPAD)
+            ))),
         );
     }
 
@@ -1363,6 +1365,22 @@ mod tests {
                 row: 1,
                 modifiers: KeyModifiers::empty(),
             })))
+        );
+    }
+
+    // Buttons 8 and 9 are sent as 128 and 129, and dragging adds 32.
+    #[rstest]
+    #[case::back_down(b"\x1B[<128;20;10M", MouseEventKind::Down(MouseButton::Back))]
+    #[case::back_drag(b"\x1B[<160;20;10M", MouseEventKind::Drag(MouseButton::Back))]
+    #[case::back_up(b"\x1B[<128;20;10m", MouseEventKind::Up(MouseButton::Back))]
+    #[case::forward_down(b"\x1B[<129;20;10M", MouseEventKind::Down(MouseButton::Forward))]
+    #[case::forward_drag(b"\x1B[<161;20;10M", MouseEventKind::Drag(MouseButton::Forward))]
+    #[case::forward_up(b"\x1B[<129;20;10m", MouseEventKind::Up(MouseButton::Forward))]
+    fn test_parse_csi_sgr_mouse_side_buttons(#[case] bytes: &[u8], #[case] kind: MouseEventKind) {
+        let expected = MouseEvent::new(kind, 19, 9, KeyModifiers::NONE);
+        assert_eq!(
+            parse_csi_sgr_mouse(bytes).unwrap(),
+            Some(InternalEvent::Event(Event::Mouse(expected)))
         );
     }
 
@@ -1719,5 +1737,33 @@ mod tests {
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
+    }
+
+    #[rstest]
+    #[case("0", KeyboardEnhancementFlags::empty())]
+    #[case("8", KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)]
+    #[case("15", KeyboardEnhancementFlags::all())]
+    #[case::ignores_unsupported_16("24", KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)]
+    #[case::ignores_future_flags("257", KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)]
+    #[case::ignores_extra_parameters(
+        "8;1",
+        KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+    )]
+    fn test_parse_csi_keyboard_enhancement_flags(
+        #[case] reply: &str,
+        #[case] expected: KeyboardEnhancementFlags,
+    ) {
+        assert_eq!(
+            parse_event(format!("\x1B[?{reply}u").as_bytes(), false).unwrap(),
+            Some(InternalEvent::KeyboardEnhancementFlags(expected)),
+        );
+    }
+
+    #[rstest]
+    #[case::missing("")]
+    #[case::not_a_number("x")]
+    fn test_parse_csi_keyboard_enhancement_flags_rejects_malformed_reply(#[case] reply: &str) {
+        // The `u` ends the sequence, so waiting for more bytes would swallow the following input.
+        assert!(parse_event(format!("\x1B[?{reply}u").as_bytes(), false).is_err());
     }
 }

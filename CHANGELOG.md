@@ -28,6 +28,9 @@
   Ctrl+`7`, and `0x1F` for Ctrl+`/`, so those keys are now reported as the punctuation too, unless
   the terminal uses the kitty keyboard protocol. Update shortcuts that match the digits, or match
   both if you also support older crossterm versions.
+- Reject `ansi_(value)` and `rgb_(r,g,b)` color strings with missing, extra or misplaced
+  parentheses when deserializing with serde, such as `ansi_(5` or `5)ansi_(`. These used to be read
+  as valid colors.
 
 ## Added ⭐
 
@@ -35,6 +38,8 @@
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
+- Add `MouseButton::Back` and `MouseButton::Forward` for the side buttons on a mouse, also called X1
+  and X2 (#1117). They are reported on Unix, in terminals that send them. Before, they were dropped.
 - Add `KeyEvent::ctrl`, `KeyEvent::alt` and `KeyEvent::shift`, which take a character or a
   `KeyCode`, and implement `From<char>` for `KeyEvent` and `KeyCode`. For example,
   `key == KeyEvent::ctrl('c')`.
@@ -47,12 +52,17 @@
 
 ## Fixed 🐛
 
+- Fix `terminal::size` and `Event::Resize` on Windows reporting `65535` when the console reports
+  a zero or negative dimension, such as a zero-height window (#578, #786). Negative dimensions now
+  report `0`.
 - Fix Shift+F1 to Shift+F12 and Shift+Delete being dropped on Unix in iTerm2 when
   `KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS` is enabled.
 - Fix `event::poll` failing with `EINVAL` on macOS when given a very long timeout, such as
   `Duration::MAX`. Timeouts over 100 million seconds (about three years) now wait indefinitely.
 - Fix F15 to F20 being reported as F13 to F17 on Unix when the terminal sends them as `CSI 28 ~` to
   `CSI 34 ~`, as macOS Terminal does for Shift+F7 to Shift+F12.
+- Reject a `+` in color strings when deserializing with serde, such as `#+f+f+f` or `ansi_(+5)`.
+  These used to be read as valid colors.
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
@@ -90,8 +100,10 @@
   so the underline color leaked into the following text.
 - Fix `KeyEvent` ordering disagreeing with its equality. `Char('D')`, `Char('D')` with `SHIFT` and
   `Char('d')` with `SHIFT` are equal, but `partial_cmp` and `<` ordered them apart (#1159).
-- Fix `supports_keyboard_enhancement` and `query_keyboard_enhancement_flags` hanging on Unix when the
-  terminal answers the keyboard query but not the device attributes query sent with it (#1133).
+- Fix `supports_keyboard_enhancement` hanging on Unix when the terminal answers the keyboard query but
+  not the device attributes query sent with it (#1133).
+- Fix keypad Enter being dropped on Unix when the terminal is in application keypad mode. It is now
+  `KeyCode::Enter` with `KeyEventState::KEYPAD` (#1141).
 
 # Version 0.29
 
