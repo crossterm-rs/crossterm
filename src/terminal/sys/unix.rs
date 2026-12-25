@@ -38,6 +38,14 @@ pub(crate) fn window_size() -> io::Result<WindowSize> {
         .map_err(io::Error::from)
 }
 
+pub(crate) fn size_of(fd: impl AsFd) -> io::Result<(u16, u16)> {
+    window_size_of(fd).map(|size| (size.columns, size.rows))
+}
+
+pub(crate) fn window_size_of(fd: impl AsFd) -> io::Result<WindowSize> {
+    Ok(tcgetwinsize(fd)?.into())
+}
+
 impl From<Winsize> for WindowSize {
     fn from(size: Winsize) -> WindowSize {
         WindowSize {
@@ -410,6 +418,31 @@ pub(crate) mod tests {
         assert!(crate::terminal::window_size().is_err());
 
         println!("terminal size checked");
+    }
+
+    /// Verify that the descriptor APIs report the given terminal. The private PTY's size differs
+    /// from any terminal the test runner may have, so /dev/tty or a standard stream would fail it.
+    #[test]
+    fn size_of_uses_given_terminal() {
+        let (_pty, terminal) = terminal_with_size();
+
+        assert_eq!(crate::terminal::size_of(&terminal).unwrap(), (81, 23));
+        let window = crate::terminal::window_size_of(&terminal).unwrap();
+        assert_eq!((window.columns, window.rows), (81, 23));
+        let pixel_size = (window.width, window.height);
+        assert_eq!(pixel_size, (810, 460), "preserve pixel dimensions");
+    }
+
+    /// Verify that the descriptor APIs fail for a descriptor that is not a terminal, instead of
+    /// falling back to another terminal.
+    #[test]
+    fn size_of_returns_error_for_non_terminal() {
+        let file = File::open("/dev/null").unwrap();
+
+        let expected = rustix::termios::tcgetwinsize(&file).unwrap_err();
+        let error = crate::terminal::size_of(&file).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(expected.raw_os_error()));
+        assert!(crate::terminal::window_size_of(&file).is_err());
     }
 
     /// Verify that the keyboard enhancement query returns when the terminal answers `CSI ? u` but

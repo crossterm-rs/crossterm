@@ -52,6 +52,9 @@
   reads the console position and ignores the writer (#1231).
 - Add `ClearType::FromLineStart`, which clears from the start of the line up to and including the
   cursor cell and leaves the cursor in place (#983).
+- Add `terminal::size_of` and `terminal::window_size_of` on Unix, which report the size of the
+  terminal open on a caller-provided descriptor instead of opening `/dev/tty`. They suit programs
+  that hold several terminals, or that run where `/dev/tty` cannot be opened (#1253).
 
 ## Changed ⚙️
 
