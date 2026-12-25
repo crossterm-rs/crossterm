@@ -3,18 +3,18 @@
 //! The `event` module provides the functionality to read keyboard, mouse and terminal resize
 //! events.
 //!
-//! * The [`read`](fn.read.html) function returns an [`Event`](enum.Event.html) immediately
-//! (if available) or blocks until an [`Event`](enum.Event.html) is available.
+//! * The [`read`](fn.read.html) function returns an [`Event`] immediately
+//! (if available) or blocks until an [`Event`] is available.
 //!
-//! * The [`poll`](fn.poll.html) function allows you to check if there is or isn't an
-//!   [`Event`](enum.Event.html) available
+//! * The [`poll`] function allows you to check if there is or isn't an
+//!   [`Event`] available
 //! within the given period of time. In other words - if subsequent call to the
 //! [`read`](fn.read.html) function will block or not.
 //!
 //! It's **not allowed** to call these functions from different threads or combine them with the
 //! [`EventStream`](struct.EventStream.html). You're allowed to either:
 //!
-//! * use the [`read`](fn.read.html) & [`poll`](fn.poll.html) functions on any, but same, thread
+//! * use the [`read`](fn.read.html) & [`poll`] functions on any, but same, thread
 //! * or the [`EventStream`](struct.EventStream.html).
 //!
 //! **Make sure to enable [raw mode](../terminal/index.html#raw-mode) in order for keyboard events

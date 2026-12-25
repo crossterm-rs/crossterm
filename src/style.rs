@@ -51,7 +51,7 @@
 //!
 //! Functions:
 //!
-//! Using functions from [`Stylize`](crate::style::Stylize) on a `String` or `&'static str` to color
+//! Using functions from [`Stylize`] on a `String` or `&'static str` to color
 //! it.
 //!
 //! ```no_run
@@ -91,7 +91,7 @@
 //!
 //! Functions:
 //!
-//! Using [`Stylize`](crate::style::Stylize) functions on a `String` or `&'static str` to set
+//! Using [`Stylize`] functions on a `String` or `&'static str` to set
 //! attributes to it.
 //!
 //! ```no_run
