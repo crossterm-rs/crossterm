@@ -159,6 +159,39 @@ pub fn window_size() -> io::Result<WindowSize> {
     sys::window_size()
 }
 
+/// Returns the size `(columns, rows)` of the terminal open on `fd`.
+///
+/// Unlike [`size`], this asks only the given descriptor. It does not open `/dev/tty` or try the
+/// standard streams, so it reports the terminal you already hold, such as a pty you manage or a
+/// terminal opened before a sandbox stopped the process from opening `/dev/tty`.
+///
+/// Returns an error if `fd` is not a terminal.
+///
+/// # Example
+///
+/// ```no_run
+/// use std::fs::File;
+///
+/// let tty = File::options().read(true).write(true).open("/dev/tty")?;
+/// let (columns, rows) = crossterm::terminal::size_of(&tty)?;
+/// # std::io::Result::Ok(())
+/// ```
+#[cfg(unix)]
+pub fn size_of(fd: impl std::os::fd::AsFd) -> io::Result<(u16, u16)> {
+    sys::size_of(fd)
+}
+
+/// Returns the [`WindowSize`] of the terminal open on `fd`.
+///
+/// Like [`size_of`], this asks only the given descriptor. The width and height in pixels may be
+/// 0, as described for [`window_size`].
+///
+/// Returns an error if `fd` is not a terminal.
+#[cfg(unix)]
+pub fn window_size_of(fd: impl std::os::fd::AsFd) -> io::Result<WindowSize> {
+    sys::window_size_of(fd)
+}
+
 /// Disables line wrapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DisableLineWrap;
