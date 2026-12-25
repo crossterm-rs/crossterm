@@ -135,6 +135,42 @@ impl Command for DisableFocusChange {
     }
 }
 
+/// A command that enables color scheme change notifications.
+///
+/// It should be paired with [`DisableColorSchemeNotifications`] at the end of execution.
+///
+/// Color scheme changes can be captured with [read](./fn.read.html)/[poll](./fn.poll.html).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnableColorSchemeNotifications;
+
+impl Command for EnableColorSchemeNotifications {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?2031h"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Color scheme notifications not implemented in the legacy Windows API.",
+        ))
+    }
+}
+
+/// A command that disables color scheme change notifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisableColorSchemeNotifications;
+
+impl Command for DisableColorSchemeNotifications {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?2031l"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 /// A command that enables [bracketed paste mode](https://en.wikipedia.org/wiki/Bracketed-paste).
 ///
 /// It should be paired with [`DisableBracketedPaste`] at the end of execution.

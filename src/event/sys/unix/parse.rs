@@ -1,8 +1,9 @@
 use std::io;
 
 use crate::event::{
-    Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, KeyboardEnhancementFlags,
-    MediaKeyCode, ModifierKeyCode, MouseButton, MouseEvent, MouseEventKind,
+    ColorScheme, Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers,
+    KeyboardEnhancementFlags, MediaKeyCode, ModifierKeyCode, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 
 use crate::event::internal::InternalEvent;
@@ -185,6 +186,7 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         b'?' => match buffer[buffer.len() - 1] {
             b'u' => return parse_csi_keyboard_enhancement_flags(buffer),
             b'c' => return parse_csi_primary_device_attributes(buffer),
+            b'n' => return parse_csi_color_scheme_report(buffer),
             // A final byte we have no parser for still ends the sequence.
             // Returning Ok(None) here wedges the reader and swallows later input (#1104).
             0x40..=0x7E => return Err(could_not_parse_event_error()),
@@ -289,6 +291,29 @@ fn parse_csi_primary_device_attributes(buffer: &[u8]) -> io::Result<Option<Inter
     // See <https://vt100.net/docs/vt510-rm/DA1.html>
 
     Ok(Some(InternalEvent::PrimaryDeviceAttributes))
+}
+
+fn parse_csi_color_scheme_report(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    // ESC [ ? 997 ; Ps n
+    assert!(buffer.starts_with(b"\x1B[?"));
+    assert!(buffer.ends_with(b"n"));
+
+    let s = std::str::from_utf8(&buffer[3..buffer.len() - 1])
+        .map_err(|_| could_not_parse_event_error())?;
+    let mut split = s.split(';');
+    if next_parsed::<u16>(&mut split)? != 997 {
+        return Err(could_not_parse_event_error());
+    }
+    let scheme = match next_parsed::<u16>(&mut split)? {
+        1 => ColorScheme::Dark,
+        2 => ColorScheme::Light,
+        _ => return Err(could_not_parse_event_error()),
+    };
+    if split.next().is_some() {
+        return Err(could_not_parse_event_error());
+    }
+
+    Ok(Some(InternalEvent::Event(Event::ColorScheme(scheme))))
 }
 
 fn parse_modifiers(mask: u8) -> KeyModifiers {
@@ -1731,12 +1756,34 @@ mod tests {
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
-        // Color-scheme report CSI ? 997 ; 1 n
-        let r = parse_event(b"\x1B[?997;1n", false);
+        // An unrecognised color-scheme-like report is still an error.
+        let r = parse_event(b"\x1B[?996;1n", false);
         assert!(
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
+    }
+
+    #[test]
+    fn test_parse_csi_color_scheme_report() {
+        assert_eq!(
+            parse_event(b"\x1B[?997;1n", false).unwrap(),
+            Some(InternalEvent::Event(Event::ColorScheme(ColorScheme::Dark))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[?997;2n", false).unwrap(),
+            Some(InternalEvent::Event(Event::ColorScheme(ColorScheme::Light))),
+        );
+    }
+
+    #[rstest]
+    #[case::missing_scheme("997")]
+    #[case::unknown_scheme("997;3")]
+    #[case::wrong_report("996;1")]
+    #[case::non_numeric("997;dark")]
+    #[case::extra_parameter("997;1;2")]
+    fn test_parse_csi_color_scheme_report_rejects_malformed(#[case] report: &str) {
+        assert!(parse_event(format!("\x1B[?{report}n").as_bytes(), false).is_err());
     }
 
     #[rstest]

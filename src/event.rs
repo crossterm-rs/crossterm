@@ -178,7 +178,8 @@ pub use stream::EventStream;
 #[cfg(feature = "bracketed-paste")]
 pub use commands::{DisableBracketedPaste, EnableBracketedPaste};
 pub use commands::{
-    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
+    DisableColorSchemeNotifications, DisableFocusChange, DisableMouseCapture,
+    EnableColorSchemeNotifications, EnableFocusChange, EnableMouseCapture,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 pub use key_code::{KeyCode, MediaKeyCode, ModifierKeyCode};
@@ -345,6 +346,21 @@ pub fn try_read() -> Option<Event> {
     }
 }
 
+/// The terminal's color scheme, as reported by a color scheme notification.
+///
+/// Terminals that implement [color palette update notifications] send these reports after
+/// [EnableColorSchemeNotifications] is executed. See [Event::ColorScheme].
+///
+/// [color palette update notifications]: https://contour-terminal.org/vt-extensions/color-palette-update-notifications/
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, PartialOrd, Ord, PartialEq, Eq, Clone, Copy, Hash)]
+pub enum ColorScheme {
+    /// The terminal uses a dark color scheme.
+    Dark,
+    /// The terminal uses a light color scheme.
+    Light,
+}
+
 /// Represents an event.
 ///
 /// New variants may be added in minor releases as crossterm learns to report more of what
@@ -353,6 +369,10 @@ pub fn try_read() -> Option<Event> {
 #[derive(Debug, PartialOrd, Ord, PartialEq, Eq, Clone, Hash)]
 #[non_exhaustive]
 pub enum Event {
+    /// The terminal changed its color scheme.
+    ///
+    /// These events are emitted after [EnableColorSchemeNotifications] is executed.
+    ColorScheme(ColorScheme),
     /// The terminal gained focus
     FocusGained,
     /// The terminal lost focus
@@ -379,6 +399,7 @@ impl_is_variant! {
         #[cfg(feature = "bracketed-paste")]
         Paste(..) => is_paste,
         Resize(..) => is_resize,
+        ColorScheme(..) => is_color_scheme,
     }
 }
 
