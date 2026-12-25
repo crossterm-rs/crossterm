@@ -4,7 +4,7 @@
 //!
 //! ## Implemented operations:
 //!
-//! - Copy: [`CopyToClipboard`](struct.CopyToClipboard.html)
+//! - Copy: [`CopyToClipboard`]
 use base64::prelude::{BASE64_STANDARD, Engine};
 
 use std::fmt;
