@@ -135,26 +135,35 @@ pub fn disable_raw_mode() -> io::Result<()> {
     sys::disable_raw_mode()
 }
 
-/// Returns the terminal size `(columns, rows)`.
+/// Returns the terminal size in `(columns, rows)`.
 ///
 /// The top left cell is represented `(1, 1)`.
 pub fn size() -> io::Result<(u16, u16)> {
     sys::size()
 }
 
+/// The terminal size in cells and in pixels, returned by [`window_size`].
+///
+/// The terminal reports these values, and any of them can be 0. Many terminals don't report the
+/// size in pixels, and [the Linux manual] documents those fields as unused.
+///
+/// [the Linux manual]: https://man7.org/linux/man-pages/man4/tty_ioctl.4.html
 #[derive(Debug)]
 pub struct WindowSize {
     pub rows: u16,
     pub columns: u16,
+    /// The width in pixels, or 0 if the terminal doesn't report it.
     pub width: u16,
+    /// The height in pixels, or 0 if the terminal doesn't report it.
     pub height: u16,
 }
 
-/// Returns the terminal size `[WindowSize]`.
+/// Returns the terminal size in cells and in pixels.
 ///
-/// The width and height in pixels may not be reliably implemented or default to 0.
-/// For unix, <https://man7.org/linux/man-pages/man4/tty_ioctl.4.html> documents them as "unused".
-/// For windows it is not implemented.
+/// Any of the values can be 0 without this returning an error. See [`WindowSize`].
+///
+/// On Windows, this always returns an [`Unsupported`](io::ErrorKind::Unsupported) error. Use
+/// [`size`] there to get the size in cells.
 pub fn window_size() -> io::Result<WindowSize> {
     sys::window_size()
 }
