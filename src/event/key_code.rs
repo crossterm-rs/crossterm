@@ -238,11 +238,9 @@ pub enum KeyCode {
     /// [`KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES`] has been enabled with
     /// [`PushKeyboardEnhancementFlags`].
     Menu,
-    /// The "Begin" key (often mapped to the 5 key when Num Lock is turned on).
+    /// The "Begin" key: keypad 5 when Num Lock is off.
     ///
-    /// **Note:** this key can only be read if
-    /// [`KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES`] has been enabled with
-    /// [`PushKeyboardEnhancementFlags`].
+    /// **Note:** this key is not reported on Windows.
     KeypadBegin,
     /// A media key.
     ///

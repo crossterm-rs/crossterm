@@ -89,6 +89,8 @@
 - Fix `Colors::from(Colored::UnderlineColor(_))` setting the background
   color. `Colors` has no underline field, so the color is now dropped
   instead of being applied to the background.
+- Fix keypad 5 being dropped on Unix when Num Lock is off. It is now `KeyCode::KeypadBegin` with
+  `KeyEventState::KEYPAD` (#1169).
 - Fix emoji and other characters outside the Basic Multilingual Plane being dropped
   on Windows when pasted into Windows Terminal or inserted from the emoji panel (#1072).
 - Fix characters entered as Windows Alt codes being reported as key releases. The console
