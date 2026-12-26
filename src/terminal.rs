@@ -483,19 +483,39 @@ impl Command for ScrollDown {
     }
 }
 
-/// A command that sets the scrolling region.
+/// A command that limits scrolling to the rows from `first` to `last`, which are 0-based and both
+/// included.
 ///
-/// The scrolling region contains all of the rows from `first` up to and including `last`.
-///
-/// The scrolling region will be used by all future scroll-up and scroll-down commands, until the
-/// scrolling region is set to something else, or it is reset. The scrolling region can be reset
-/// with the [`ResetScrollingRegion`] command.
+/// The region applies to [`ScrollUp`], [`ScrollDown`] and new lines printed on its last row. Rows
+/// outside it stay in place, such as a header or a status line. It lasts until it is changed or
+/// reset, even after your program exits, so send [`ResetScrollingRegion`] when you're done.
 ///
 /// # Notes
 ///
-/// Commands must be executed/queued for execution otherwise they do nothing.
+/// * Commands must be executed/queued for execution otherwise they do nothing.
+/// * This moves the cursor to the top left of the screen.
+/// * Terminals ignore a region of fewer than two rows, and keep the previous one.
+/// * This is not supported on legacy Windows consoles, where it returns an error.
 ///
-/// `first` and `last` are 0-based.
+/// # Examples
+///
+/// ```no_run
+/// use std::io;
+///
+/// use crossterm::{
+///     execute,
+///     terminal::{ResetScrollingRegion, ScrollUp, SetScrollingRegion},
+/// };
+///
+/// // Scroll rows 2 to 5 up by one, and leave the rest of the screen alone.
+/// execute!(
+///     io::stdout(),
+///     SetScrollingRegion { first: 2, last: 5 },
+///     ScrollUp(1),
+///     ResetScrollingRegion
+/// )?;
+/// # Ok::<(), io::Error>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetScrollingRegion {
     pub first: u16,
@@ -521,14 +541,13 @@ impl Command for SetScrollingRegion {
     }
 }
 
-/// A command that resets the scrolling region.
-///
-/// After this command is executed, the scrolling region will consist of the whole screen. See
-/// [`SetScrollingRegion`] for more details.
+/// A command that makes the whole screen scroll again, after [`SetScrollingRegion`].
 ///
 /// # Notes
 ///
-/// Commands must be executed/queued for execution otherwise they do nothing.
+/// * Commands must be executed/queued for execution otherwise they do nothing.
+/// * This moves the cursor to the top left of the screen.
+/// * This is not supported on legacy Windows consoles, where it returns an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResetScrollingRegion;
 
@@ -741,6 +760,18 @@ mod tests {
     use crate::execute;
 
     use super::*;
+
+    #[test]
+    fn scrolling_region_is_one_based_in_ansi() {
+        let mut output = String::new();
+
+        SetScrollingRegion { first: 2, last: 5 }
+            .write_ansi(&mut output)
+            .unwrap();
+        ResetScrollingRegion.write_ansi(&mut output).unwrap();
+
+        assert_eq!(output, "\x1B[3;6r\x1B[r");
+    }
 
     #[test]
     fn clear_from_line_start_writes_erase_to_line_start() {

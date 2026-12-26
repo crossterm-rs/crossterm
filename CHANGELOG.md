@@ -54,6 +54,8 @@
   cursor cell and leaves the cursor in place (#983).
 - Add `double_underlined`, `undercurled`, `underdotted` and `underdashed` to `Stylize`, such as
   `"typo".undercurled()` (#904).
+- Add `terminal::SetScrollingRegion` and `terminal::ResetScrollingRegion`, to scroll some rows of the
+  screen and leave the others in place, such as a status line.
 
 ## Changed ⚙️
 
