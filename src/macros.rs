@@ -115,36 +115,17 @@ macro_rules! queue {
 ///   this is that Windows versions lower than 10 do not support ANSI codes, and can therefore not
 ///   be written to the given `writer`. Therefore, there is no difference between
 ///   [execute](macro.execute.html) and [queue](macro.queue.html) for those old Windows versions.
-///
-/// # Side Effects
-/// The `$writer` (first argument) is emitted twice, meaning if the first argument's
-/// expression emits side effects, they will occur twice. If this is undesirable,
-/// store the expression's result in a temporary before passing it to this macro:
-///
-/// ```ignore
-/// // Instead of...
-/// execute!(
-///     incurs_side_effect(),             // <- Happens twice.
-///     ...
-/// );
-///
-/// // ... prevent a double side effect:
-/// let writer = incurs_side_effect();    // <- Happens once.
-/// execute!(
-///    writer,
-///    ...
-/// );
-/// ```
 #[macro_export]
 macro_rules! execute {
     ($writer:expr $(, $command:expr)* $(,)? ) => {{
         use ::std::io::Write;
 
-        // Queue each command, then flush
-        let r = $crate::queue!($writer $(, $command)*);
-        r.and_then(|()| {
-            ::std::io::Write::flush($writer.by_ref())
-        })
+        // Use the writer expression only once. It can have side effects, such as locking a `Mutex`
+        // or borrowing a `RefCell`, and the lock would be released between the commands and the
+        // flush.
+        ::std::result::Result::Ok($writer.by_ref())
+            $(.and_then(|writer| $crate::QueueableCommand::queue(writer, $command)))*
+            .and_then(|writer| ::std::io::Write::flush(writer))
     }}
 }
 
@@ -208,6 +189,7 @@ mod tests {
 
     #[cfg(not(windows))]
     mod unix {
+        use std::cell::RefCell;
         use std::fmt;
 
         use super::FakeWrite;
@@ -278,19 +260,36 @@ mod tests {
         }
 
         #[test]
+        fn test_execute_borrows_ref_cell_once() {
+            let result = RefCell::new(FakeWrite::default());
+            execute!(result.borrow_mut(), FakeCommand, FakeCommand).unwrap();
+            assert_eq!(result.borrow().buffer, "cmdcmd");
+            assert!(result.borrow().flushed);
+        }
+
+        #[test]
+        fn test_execute_evaluates_writer_once() {
+            let mut result = FakeWrite::default();
+            let mut evaluations = 0;
+            execute!(
+                {
+                    evaluations += 1;
+                    &mut result
+                },
+                FakeCommand
+            )
+            .unwrap();
+            assert_eq!(evaluations, 1);
+            assert_eq!(result.buffer, "cmd");
+            assert!(result.flushed);
+        }
+
+        #[test]
         fn test_execute_const_block_command() {
             let mut result = FakeWrite::default();
             execute!(&mut result, const { FakeCommand }).unwrap();
             assert_eq!(&result.buffer, "cmd");
             assert!(result.flushed);
-        }
-
-        #[test]
-        fn test_execute_refcell() {
-            let result = std::cell::RefCell::new(FakeWrite::default());
-            execute!(result.borrow_mut(), FakeCommand, FakeCommand,).unwrap();
-            assert_eq!(&result.borrow().buffer, "cmdcmd");
-            assert!(result.borrow().flushed);
         }
     }
 

@@ -114,6 +114,8 @@
 - Fix `SetUnderlineColor` returning an error, and `SetStyle` with an underline color panicking, on
   legacy Windows consoles without ANSI support. The underline color is now ignored there, like
   attributes (#831).
+- Fix `execute!` evaluating its writer twice, which panicked with a `RefCell` borrow, such as
+  `execute!(writer.borrow_mut(), ..)`, and deadlocked with a `Mutex` lock (#1028).
 
 # Version 0.29
 
