@@ -271,6 +271,10 @@ pub fn poll(timeout: Duration) -> std::io::Result<bool> {
 /// This function blocks until an [`Event`] is available. Combine it with the
 /// [`poll`] function to get non-blocking reads.
 ///
+/// Reading one event leaves any other events already buffered by Crossterm available for
+/// subsequent calls. Crossterm does not impose a fixed event-count limit on its internal
+/// queue. The terminal and operating system may have their own input-buffer limits.
+///
 /// # Examples
 ///
 /// Blocking read:
