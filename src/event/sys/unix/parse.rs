@@ -352,11 +352,12 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
 
     split.next();
 
-    let (modifiers, kind) =
+    let (modifiers, kind, state) =
         if let Ok((modifier_mask, kind_code)) = modifier_and_kind_parsed(&mut split) {
             (
                 parse_modifiers(modifier_mask),
                 parse_key_event_kind(kind_code),
+                parse_modifiers_to_state(modifier_mask),
             )
         } else if buffer.len() > 3 {
             (
@@ -366,9 +367,10 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
                         .ok_or_else(could_not_parse_event_error)? as u8,
                 ),
                 KeyEventKind::Press,
+                KeyEventState::NONE,
             )
         } else {
-            (KeyModifiers::NONE, KeyEventKind::Press)
+            (KeyModifiers::NONE, KeyEventKind::Press, KeyEventState::NONE)
         };
     let key = buffer[buffer.len() - 1];
 
@@ -389,8 +391,8 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
 
     // The other keys here can be on or off the keypad. The terminal doesn't say which.
     let state = match keycode {
-        KeyCode::KeypadBegin => KeyEventState::KEYPAD,
-        _ => KeyEventState::NONE,
+        KeyCode::KeypadBegin => state | KeyEventState::KEYPAD,
+        _ => state,
     };
 
     let input_event = Event::Key(KeyEvent::new_with_kind_and_state(
@@ -1703,6 +1705,45 @@ mod tests {
                     KeyEventKind::Press,
                     KeyEventState::NUM_LOCK,
                 )
+            ))),
+        );
+    }
+
+    #[rstest]
+    #[case(
+        b"\x1B[1;65A",
+        KeyCode::Up,
+        KeyModifiers::NONE,
+        KeyEventState::CAPS_LOCK
+    )]
+    #[case(
+        b"\x1B[1;129H",
+        KeyCode::Home,
+        KeyModifiers::NONE,
+        KeyEventState::NUM_LOCK
+    )]
+    #[case(
+        b"\x1B[1;133P",
+        KeyCode::F(1),
+        KeyModifiers::CONTROL,
+        KeyEventState::NUM_LOCK
+    )]
+    #[case(
+        b"\x1B[1;193E",
+        KeyCode::KeypadBegin,
+        KeyModifiers::NONE,
+        KeyEventState::KEYPAD | KeyEventState::CAPS_LOCK | KeyEventState::NUM_LOCK
+    )]
+    fn test_parse_csi_modifier_key_code_with_extra_state(
+        #[case] sequence: &[u8],
+        #[case] code: KeyCode,
+        #[case] modifiers: KeyModifiers,
+        #[case] state: KeyEventState,
+    ) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::new(code, modifiers).with_state(state)
             ))),
         );
     }
