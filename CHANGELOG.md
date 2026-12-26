@@ -52,6 +52,8 @@
   reads the console position and ignores the writer (#1231).
 - Add `ClearType::FromLineStart`, which clears from the start of the line up to and including the
   cursor cell and leaves the cursor in place (#983).
+- Add `double_underlined`, `undercurled`, `underdotted` and `underdashed` to `Stylize`, such as
+  `"typo".undercurled()` (#904).
 
 ## Changed ⚙️
 

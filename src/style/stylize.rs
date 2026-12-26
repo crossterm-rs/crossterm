@@ -105,6 +105,10 @@ pub trait Stylize: Sized {
     stylize_method!(reset Attribute::Reset);
     stylize_method!(bold Attribute::Bold);
     stylize_method!(underlined Attribute::Underlined);
+    stylize_method!(double_underlined Attribute::DoubleUnderlined);
+    stylize_method!(undercurled Attribute::Undercurled);
+    stylize_method!(underdotted Attribute::Underdotted);
+    stylize_method!(underdashed Attribute::Underdashed);
     stylize_method!(reverse Attribute::Reverse);
     stylize_method!(dim Attribute::Dim);
     stylize_method!(italic Attribute::Italic);
@@ -170,7 +174,9 @@ use calculated_docs;
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Attribute, Color, ContentStyle, Stylize};
+    use rstest::rstest;
+
+    use super::super::{Attribute, Color, ContentStyle, StyledContent, Stylize};
 
     #[test]
     fn set_fg_bg_add_attr() {
@@ -196,5 +202,15 @@ mod tests {
         assert_eq!(style.background_color, Some(Color::Magenta));
         assert!(style.attributes.has(Attribute::Bold));
         assert!(style.attributes.has(Attribute::NoItalic));
+    }
+
+    #[rstest]
+    #[case("text".underlined(), "\x1b[4mtext\x1b[0m")]
+    #[case("text".double_underlined(), "\x1b[4:2mtext\x1b[0m")]
+    #[case("text".undercurled(), "\x1b[4:3mtext\x1b[0m")]
+    #[case("text".underdotted(), "\x1b[4:4mtext\x1b[0m")]
+    #[case("text".underdashed(), "\x1b[4:5mtext\x1b[0m")]
+    fn underline_styles(#[case] styled: StyledContent<&str>, #[case] expected: &str) {
+        assert_eq!(styled.to_string(), expected);
     }
 }
