@@ -32,16 +32,12 @@ use crate::event::{
 /// Check the [examples](https://github.com/crossterm-rs/crossterm/tree/master/examples) folder to see how to use
 /// it (`event-stream-*`).
 ///
-/// ## Caveats
+/// # Threads
 ///
-/// On creating this future, a plain OS-thread is spawned. This thread is not scheduled
-/// under the control of async runtime. This thread only shutdowns when this future is dropped !
-///
-/// This implementation will never yield an end for a stream aka a Ready(None).
-///
-/// User concerned about that overhead caused by the OS thread outside an async runtime,
-/// are advised to implement their own stream implementation
-/// in respect to their used async runtime.
+/// Each `EventStream` starts its own operating system thread when it is created, and the thread
+/// stops after the stream is dropped. The thread blocks while it waits for input and then wakes the
+/// task that is polling the stream. Your async runtime doesn't manage it, so it isn't counted in the
+/// runtime's worker or blocking threads.
 #[derive(Debug)]
 pub struct EventStream {
     poll_internal_waker: Waker,
