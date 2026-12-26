@@ -31,6 +31,13 @@ use crate::event::{
 ///
 /// Check the [examples](https://github.com/crossterm-rs/crossterm/tree/master/examples) folder to see how to use
 /// it (`event-stream-*`).
+///
+/// # Threads
+///
+/// Each `EventStream` starts its own operating system thread when it is created, and the thread
+/// stops after the stream is dropped. The thread blocks while it waits for input and then wakes the
+/// task that is polling the stream. Your async runtime doesn't manage it, so it isn't counted in the
+/// runtime's worker or blocking threads.
 #[derive(Debug)]
 pub struct EventStream {
     poll_internal_waker: Waker,
