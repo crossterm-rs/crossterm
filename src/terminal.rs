@@ -63,6 +63,43 @@
 //! Raw mode can be enabled/disabled with the [`enable_raw_mode`] and [`disable_raw_mode`]
 //! functions.
 //!
+//! Raw mode stays on after your program exits, so turn it off even when something fails. This
+//! example prints the characters you type until you press Ctrl+C. It runs the main loop in its own
+//! function, so that an error there doesn't skip [`disable_raw_mode`]:
+//!
+#![cfg_attr(feature = "events", doc = "```no_run")]
+#![cfg_attr(not(feature = "events"), doc = "```ignore")]
+//! use std::io::{self, Write};
+//!
+//! use crossterm::{
+//!     event::{KeyCode, KeyEvent, read},
+//!     terminal::{disable_raw_mode, enable_raw_mode},
+//! };
+//!
+//! fn main() -> io::Result<()> {
+//!     enable_raw_mode()?;
+//!     let result = main_loop();
+//!     disable_raw_mode()?;
+//!     result
+//! }
+//!
+//! fn main_loop() -> io::Result<()> {
+//!     let mut stdout = io::stdout();
+//!     loop {
+//!         let Some(key) = read()?.as_key_press_event() else {
+//!             continue;
+//!         };
+//!         if key == KeyEvent::ctrl('c') {
+//!             return Ok(());
+//!         }
+//!         if let KeyCode::Char(c) = key.code {
+//!             write!(stdout, "{c}")?;
+//!             stdout.flush()?;
+//!         }
+//!     }
+//! }
+//! ```
+//!
 //! [`enable_raw_mode`]: crate::terminal::enable_raw_mode
 //! [`disable_raw_mode`]: crate::terminal::disable_raw_mode
 //!
