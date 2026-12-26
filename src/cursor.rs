@@ -52,18 +52,22 @@
 //! moves the cursor one column left. On legacy Windows consoles without ANSI support, a count of 0
 //! does nothing.
 //!
-//! If a computed count can be 0 and the cursor should then stay where it is, skip the command:
+//! If a computed count can be 0 and the cursor should then stay where it is, skip the command. An
+//! `Option` lets you do that inside a longer [`queue!`](crate::queue) or
+//! [`execute!`](crate::execute) call: `Some(command)` runs the command and `None` does nothing.
 //!
 //! ```no_run
 //! use std::io;
 //!
-//! use crossterm::{cursor::MoveLeft, queue};
+//! use crossterm::{cursor::MoveLeft, queue, style::Print};
 //!
-//! fn move_left(columns: u16) -> io::Result<()> {
-//!     if columns > 0 {
-//!         queue!(io::stdout(), MoveLeft(columns))?;
-//!     }
-//!     Ok(())
+//! fn print_after_moving_left(columns: u16, text: &str) -> io::Result<()> {
+//!     queue!(
+//!         io::stdout(),
+//!         // `None` when `columns` is 0, so the cursor stays where it is.
+//!         (columns > 0).then_some(MoveLeft(columns)),
+//!         Print(text),
+//!     )
 //! }
 //! ```
 

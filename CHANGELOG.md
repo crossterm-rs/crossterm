@@ -56,6 +56,8 @@
   `"typo".undercurled()` (#904).
 - Add `terminal::SetScrollingRegion` and `terminal::ResetScrollingRegion`, to scroll some rows of the
   screen and leave the others in place, such as a status line.
+- Implement `Command` for `Option<T>`, where `None` does nothing. For example,
+  `queue!(w, (x > 0).then_some(MoveLeft(x)))` skips the move when `x` is 0 (#830).
 
 ## Changed ⚙️
 
