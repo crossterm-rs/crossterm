@@ -20,6 +20,47 @@
 //! **Make sure to enable [raw mode](../terminal/index.html#raw-mode) in order for keyboard events
 //! to work properly**
 //!
+//! ## Key Releases
+//!
+//! Releases matter to programs that care how long a key is held, such as games and push-to-talk.
+//! Most programs act once for each key, so [`read`](fn.read.html), [`poll`] and
+//! [`EventStream::new`](struct.EventStream.html) leave them out. To get them, use
+//! [`read_with`], [`poll_with`] or
+//! `EventStream::with_options` with [`ReadOptions::with_key_releases`](struct.ReadOptions.html).
+//!
+//! ### Upgrading from 0.29
+//!
+//! Before 0.30, `read` returned releases, on Windows for every key, so programs had to skip
+//! them. Missing that check was a common mistake that made every key act twice
+//! ([#797](https://github.com/crossterm-rs/crossterm/issues/797)), so leaving releases out is now
+//! the default. A check that was only there to skip them can go:
+//!
+//! ```no_run
+//! use crossterm::event::{Event, read};
+//!
+//! # fn main() -> std::io::Result<()> {
+//! // Before
+//! if let Event::Key(key) = read()? {
+//!     if key.is_press() {
+//!         println!("{:?}", key.code);
+//!     }
+//! }
+//!
+//! // After
+//! if let Event::Key(key) = read()? {
+//!     println!("{:?}", key.code);
+//! }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! Keeping the check does no harm, for example in code that also builds against 0.29. Keep it too
+//! if you push `KeyboardEnhancementFlags::REPORT_EVENT_TYPES` and want to ignore held keys:
+//! their repeat events are still returned, and `is_press` is `false` for them.
+//!
+//! A program that uses releases still compiles, but no longer gets them. Switch it to
+//! `read_with`, `poll_with`, `try_read_with` or `EventStream::with_options`.
+//!
 //! ## Mouse and Focus Events
 //!
 //! Mouse and focus events are not enabled by default. You have to enable them with the
@@ -171,6 +212,7 @@ mod key_code;
 mod key_event;
 mod modifiers;
 mod mouse;
+mod read_options;
 
 #[cfg(feature = "event-stream")]
 pub use stream::EventStream;
@@ -185,6 +227,7 @@ pub use key_code::{KeyCode, MediaKeyCode, ModifierKeyCode};
 pub use key_event::{KeyEvent, KeyEventKind, KeyEventState};
 pub use modifiers::KeyModifiers;
 pub use mouse::{MouseButton, MouseEvent, MouseEventKind};
+pub use read_options::ReadOptions;
 
 use crate::event::{filter::EventFilter, internal::InternalEvent};
 use std::time::Duration;
@@ -198,6 +241,9 @@ use std::hash::Hash;
 ///
 /// `Ok(true)` guarantees that subsequent call to the [`read`](fn.read.html) function
 /// won't block.
+///
+/// Key releases don't count, unlike before 0.30. If your program uses releases, call
+/// [`poll_with`] with [`ReadOptions::with_key_releases`].
 ///
 /// # Arguments
 ///
@@ -263,7 +309,57 @@ use std::hash::Hash;
 /// }
 /// ```
 pub fn poll(timeout: Duration) -> std::io::Result<bool> {
-    internal::poll(Some(timeout), &EventFilter)
+    poll_with(timeout, ReadOptions::new())
+}
+
+/// Waits up to `timeout` for an event, including key releases if `options` ask for them.
+///
+/// Use this instead of [`poll`], which ignores releases, in a program that does other work while
+/// keys are held, such as a game that moves a character for as long as an arrow key is down.
+///
+/// Returns `Ok(true)` as soon as an event is available, and `Ok(false)` if none arrives in time.
+/// `Ok(true)` guarantees that a following [`read_with`] with the same options won't block. Events
+/// that the options leave out are discarded and don't end the wait.
+///
+/// A zero `timeout` returns at once. A timeout longer than 100 million seconds (about three
+/// years), such as [`Duration::MAX`], never expires.
+///
+/// On Unix, the terminal sends releases only after you push
+/// [`KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES`] and
+/// [`KeyboardEnhancementFlags::REPORT_EVENT_TYPES`] with [`PushKeyboardEnhancementFlags`], and only
+/// if it supports the kitty keyboard protocol. Windows always sends them.
+///
+/// # Examples
+///
+/// Move right for as long as the right arrow key is held:
+///
+/// ```no_run
+/// use std::{io, thread, time::Duration};
+///
+/// use crossterm::event::{KeyCode, ReadOptions, poll_with, read_with};
+///
+/// fn run_game() -> io::Result<()> {
+///     let options = ReadOptions::with_key_releases();
+///     let mut moving = false;
+///     let mut x = 0;
+///     loop {
+///         while poll_with(Duration::ZERO, options)? {
+///             if let Some(key) = read_with(options)?.as_key_event() {
+///                 if key.code == KeyCode::Right {
+///                     moving = !key.is_release();
+///                 }
+///             }
+///         }
+///         if moving {
+///             x += 1;
+///         }
+///         println!("x = {x}\r");
+///         thread::sleep(Duration::from_millis(16));
+///     }
+/// }
+/// ```
+pub fn poll_with(timeout: Duration, options: ReadOptions) -> std::io::Result<bool> {
+    internal::poll(Some(timeout), &EventFilter(options))
 }
 
 /// Reads a single [`Event`].
@@ -274,6 +370,10 @@ pub fn poll(timeout: Duration) -> std::io::Result<bool> {
 /// Reading one event leaves any other events already buffered by Crossterm available for
 /// subsequent calls. Crossterm does not impose a fixed event-count limit on its internal
 /// queue. The terminal and operating system may have their own input-buffer limits.
+///
+/// Key releases are not returned, so there is no need to check [`KeyEvent::kind`] to skip them,
+/// as there was before 0.30. If your program uses releases, call [`read_with`] with
+/// [`ReadOptions::with_key_releases`].
 ///
 /// # Examples
 ///
@@ -312,7 +412,44 @@ pub fn poll(timeout: Duration) -> std::io::Result<bool> {
 /// }
 /// ```
 pub fn read() -> std::io::Result<Event> {
-    match internal::read(&EventFilter)? {
+    read_with(ReadOptions::new())
+}
+
+/// Blocks until an event is available, including key releases if `options` ask for them.
+///
+/// Use this instead of [`read`], which ignores releases, when your program needs to know when a key
+/// is let go: a game that charges a jump while a key is down, a music app that plays a note for
+/// as long as its key is held, or push-to-talk that stops recording on release.
+///
+/// Events that the options leave out are discarded.
+///
+/// On Unix, the terminal sends releases only after you push
+/// [`KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES`] and
+/// [`KeyboardEnhancementFlags::REPORT_EVENT_TYPES`] with [`PushKeyboardEnhancementFlags`], and only
+/// if it supports the kitty keyboard protocol. Windows always sends them.
+///
+/// # Examples
+///
+/// Time how long a key is held:
+///
+/// ```no_run
+/// use std::{
+///     io,
+///     time::{Duration, Instant},
+/// };
+///
+/// use crossterm::event::{ReadOptions, read_with};
+///
+/// fn time_held_key() -> io::Result<Duration> {
+///     let options = ReadOptions::with_key_releases();
+///     while !read_with(options)?.is_key_press() {}
+///     let pressed = Instant::now();
+///     while !read_with(options)?.is_key_release() {}
+///     Ok(pressed.elapsed())
+/// }
+/// ```
+pub fn read_with(options: ReadOptions) -> std::io::Result<Event> {
+    match internal::read(&EventFilter(options))? {
         InternalEvent::Event(event) => Ok(event),
         #[cfg(unix)]
         _ => unreachable!(),
@@ -322,6 +459,9 @@ pub fn read() -> std::io::Result<Event> {
 /// Attempts to read a single [`Event`] without blocking the thread.
 ///
 /// If no event is found, `None` is returned.
+///
+/// Key releases are not returned, unlike before 0.30. If your program uses releases, call
+/// [`try_read_with`] with [`ReadOptions::with_key_releases`].
 ///
 /// # Examples
 ///
@@ -341,7 +481,51 @@ pub fn read() -> std::io::Result<Event> {
 /// }
 /// ```
 pub fn try_read() -> Option<Event> {
-    match internal::try_read(&EventFilter) {
+    try_read_with(ReadOptions::new())
+}
+
+/// Returns the next received event, including key releases if `options` ask for them, without
+/// blocking.
+///
+/// Use this instead of [`try_read`], which ignores releases, to keep track of which keys are held
+/// down, as games do.
+///
+/// This only looks at events that crossterm has already received, so call [`poll_with`] to receive
+/// new ones. Returns `None` if there is no event. Received events that the options leave out are
+/// discarded.
+///
+/// On Unix, the terminal sends releases only after you push
+/// [`KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES`] and
+/// [`KeyboardEnhancementFlags::REPORT_EVENT_TYPES`] with [`PushKeyboardEnhancementFlags`], and only
+/// if it supports the kitty keyboard protocol. Windows always sends them.
+///
+/// # Examples
+///
+/// Update the set of keys that are held down:
+///
+/// ```no_run
+/// use std::{collections::HashSet, io, time::Duration};
+///
+/// use crossterm::event::{KeyCode, ReadOptions, poll_with, try_read_with};
+///
+/// fn update_held_keys(held: &mut HashSet<KeyCode>) -> io::Result<()> {
+///     let options = ReadOptions::with_key_releases();
+///     if poll_with(Duration::ZERO, options)? {
+///         while let Some(event) = try_read_with(options) {
+///             if let Some(key) = event.as_key_event() {
+///                 if key.is_release() {
+///                     held.remove(&key.code);
+///                 } else {
+///                     held.insert(key.code);
+///                 }
+///             }
+///         }
+///     }
+///     Ok(())
+/// }
+/// ```
+pub fn try_read_with(options: ReadOptions) -> Option<Event> {
+    match internal::try_read(&EventFilter(options)) {
         Some(InternalEvent::Event(event)) => Some(event),
         None => None,
         #[cfg(unix)]

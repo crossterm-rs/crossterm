@@ -22,6 +22,9 @@ bitflags! {
         const DISAMBIGUATE_ESCAPE_CODES = 0b0000_0001;
         /// Add extra events with [`KeyEvent.kind`] set to [`KeyEventKind::Repeat`] or
         /// [`KeyEventKind::Release`] when keys are autorepeated or released.
+        ///
+        /// Releases are only reported when also asked for with
+        /// [`ReadOptions::with_key_releases`](super::ReadOptions::with_key_releases).
         const REPORT_EVENT_TYPES = 0b0000_0010;
         /// Send [alternate keycodes](https://sw.kovidgoyal.net/kitty/keyboard-protocol/#key-codes)
         /// in addition to the base keycode. The alternate keycode overrides the base keycode in

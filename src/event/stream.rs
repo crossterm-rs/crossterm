@@ -14,7 +14,7 @@ use std::{
 use futures_core::stream::Stream;
 
 use crate::event::{
-    Event,
+    Event, ReadOptions,
     filter::EventFilter,
     internal::{self, InternalEvent},
     sys::Waker,
@@ -40,6 +40,7 @@ use crate::event::{
 /// runtime's worker or blocking threads.
 #[derive(Debug)]
 pub struct EventStream {
+    filter: EventFilter,
     poll_internal_waker: Waker,
     stream_wake_task_executed: Arc<AtomicBool>,
     stream_wake_task_should_shutdown: Arc<AtomicBool>,
@@ -53,7 +54,7 @@ impl Default for EventStream {
         thread::spawn(move || {
             while let Ok(task) = receiver.recv() {
                 loop {
-                    if let Ok(true) = internal::poll(None, &EventFilter) {
+                    if let Ok(true) = internal::poll(None, &task.filter) {
                         break;
                     }
 
@@ -68,6 +69,7 @@ impl Default for EventStream {
         });
 
         EventStream {
+            filter: EventFilter::default(),
             poll_internal_waker: internal::lock_event_reader().waker(),
             stream_wake_task_executed: Arc::new(AtomicBool::new(false)),
             stream_wake_task_should_shutdown: Arc::new(AtomicBool::new(false)),
@@ -77,13 +79,82 @@ impl Default for EventStream {
 }
 
 impl EventStream {
-    /// Constructs a new instance of `EventStream`.
+    /// Constructs a new instance of `EventStream` that ignores key releases.
+    ///
+    /// This suits programs that act once for each key, such as editors and menus. If yours needs
+    /// to know when a key is let go, as games, music apps and push-to-talk do, use
+    /// [`EventStream::with_options`] with [`ReadOptions::with_key_releases`].
+    ///
+    /// Before 0.30 the stream included releases. A check of `KeyEvent::kind` that was only there
+    /// to skip them can go.
+    ///
+    /// # Examples
+    ///
+    /// Print events until Esc is pressed:
+    ///
+    /// ```no_run
+    /// use std::io;
+    ///
+    /// use crossterm::event::{Event, EventStream, KeyCode};
+    /// use futures::StreamExt;
+    ///
+    /// async fn print_events() -> io::Result<()> {
+    ///     let mut events = EventStream::new();
+    ///     while let Some(event) = events.next().await {
+    ///         let event = event?;
+    ///         println!("{event:?}");
+    ///         if event == Event::Key(KeyCode::Esc.into()) {
+    ///             break;
+    ///         }
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn new() -> EventStream {
         EventStream::default()
+    }
+
+    /// Constructs a new instance of `EventStream` that includes key releases if `options` ask for
+    /// them.
+    ///
+    /// Use this instead of [`EventStream::new`], which ignores releases, in an async program that
+    /// needs to know when a key is let go: a game that moves a character or charges a jump while a
+    /// key is down, a music app that plays a note for as long as its key is held, or push-to-talk
+    /// that stops recording on release.
+    ///
+    /// Events that the options leave out are discarded. On Unix, the terminal sends releases only
+    /// after you push `KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES` and
+    /// `KeyboardEnhancementFlags::REPORT_EVENT_TYPES` with `PushKeyboardEnhancementFlags`, and only
+    /// if it supports the kitty keyboard protocol. Windows always sends them.
+    ///
+    /// # Examples
+    ///
+    /// Print key presses and releases, along with all other events:
+    ///
+    /// ```no_run
+    /// use std::io;
+    ///
+    /// use crossterm::event::{EventStream, ReadOptions};
+    /// use futures::StreamExt;
+    ///
+    /// async fn print_events() -> io::Result<()> {
+    ///     let options = ReadOptions::with_key_releases();
+    ///     let mut events = EventStream::with_options(options);
+    ///     while let Some(event) = events.next().await {
+    ///         println!("{:?}", event?);
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn with_options(options: ReadOptions) -> EventStream {
+        let mut stream = EventStream::default();
+        stream.filter = EventFilter(options);
+        stream
     }
 }
 
 struct Task {
+    filter: EventFilter,
     stream_waker: std::task::Waker,
     stream_wake_task_executed: Arc<AtomicBool>,
     stream_wake_task_should_shutdown: Arc<AtomicBool>,
@@ -97,7 +168,7 @@ struct Task {
 //
 // Stream::poll_next can return Poll::Pending which means that there's no
 // event available. We are going to spawn a thread with the
-// poll_internal(None, &EventFilter) call. This call blocks until an
+// poll_internal(None, &filter) call. This call blocks until an
 // event is available and then we have to wake up the executor with notification
 // that the task can be resumed.
 //
@@ -111,8 +182,8 @@ impl Stream for EventStream {
     type Item = io::Result<Event>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        match internal::poll(Some(Duration::from_secs(0)), &EventFilter) {
-            Ok(true) => match internal::read(&EventFilter) {
+        match internal::poll(Some(Duration::from_secs(0)), &self.filter) {
+            Ok(true) => match internal::read(&self.filter) {
                 Ok(InternalEvent::Event(event)) => Poll::Ready(Some(Ok(event))),
                 Err(e) => Poll::Ready(Some(Err(e))),
                 #[cfg(unix)]
@@ -133,6 +204,7 @@ impl Stream for EventStream {
                     stream_wake_task_should_shutdown.store(false, Ordering::SeqCst);
 
                     let _ = self.task_sender.send(Task {
+                        filter: self.filter,
                         stream_waker,
                         stream_wake_task_executed,
                         stream_wake_task_should_shutdown,
