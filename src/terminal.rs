@@ -8,7 +8,8 @@
 //! to demonstrate the capabilities.
 //!
 //! Most terminal actions can be performed with commands.
-//! Please have a look at [command documentation](../index.html#command-api) for a more detailed documentation.
+//! Please have a look at [command documentation](../index.html#command-api) for a more detailed
+//! documentation.
 //!
 //! ## Screen Buffer
 //!
@@ -43,8 +44,8 @@
 //! ### Raw Mode
 //!
 //! By default, the terminal functions in a certain way.
-//! For example, it will move the cursor to the beginning of the next line when the input hits the end of a line.
-//! Or that the backspace is interpreted for character removal.
+//! For example, it will move the cursor to the beginning of the next line when the input hits the
+//! end of a line. Or that the backspace is interpreted for character removal.
 //!
 //! Sometimes these default modes are irrelevant,
 //! and in this case, we can turn them off.
@@ -56,55 +57,73 @@
 //! - Input will not be processed on enter press
 //! - Input will not be line buffered (input sent byte-by-byte to input buffer)
 //! - Special keys like backspace and CTRL+C will not be processed by terminal driver
-//! - New line character will not be processed therefore `println!` can't be used, use `write!` instead
+//! - New line character will not be processed therefore `println!` can't be used, use `write!`
+//!   instead
 //!
-//! Raw mode can be enabled/disabled with the [enable_raw_mode](terminal::enable_raw_mode) and [disable_raw_mode](terminal::disable_raw_mode) functions.
+//! Raw mode can be enabled/disabled with the [`enable_raw_mode`] and [`disable_raw_mode`]
+//! functions.
 //!
-//! ## Examples
+//! Raw mode stays on after your program exits, so turn it off even when something fails. This
+//! example prints the characters you type until you press Ctrl+C. It runs the main loop in its own
+//! function, so that an error there doesn't skip [`disable_raw_mode`]:
 //!
-//! Below is a simple example that enables raw mode, prints typed characters directly to the screen, and exits when `Ctrl+C` is pressed:
-//!
-//! ```no_run
-//! use std::io::{self, Write, stdout};
+#![cfg_attr(feature = "events", doc = "```no_run")]
+#![cfg_attr(not(feature = "events"), doc = "```ignore")]
+//! use std::io::{self, Write};
 //!
 //! use crossterm::{
-//!     event::{Event, KeyCode, KeyEvent, KeyModifiers, read},
+//!     event::{KeyCode, KeyEvent, read},
 //!     terminal::{disable_raw_mode, enable_raw_mode},
 //! };
 //!
 //! fn main() -> io::Result<()> {
 //!     enable_raw_mode()?;
-//!
-//!     // Run the main loop without propagating errors yet, so we can disable raw mode first.
 //!     let result = main_loop();
-//!
-//!     // Disable raw mode and return the potential error from main loop.
 //!     disable_raw_mode()?;
 //!     result
 //! }
 //!
 //! fn main_loop() -> io::Result<()> {
-//!     let mut stdout = stdout();
+//!     let mut stdout = io::stdout();
 //!     loop {
-//!         if let Event::Key(key_event) = read()? {
-//!             if is_control_c(key_event) {
-//!                 break;
-//!             }
-//!             if let KeyCode::Char(c) = key_event.code {
-//!                 write!(stdout, "{c}")?;
-//!                 stdout.flush()?;
-//!             }
+//!         let Some(key) = read()?.as_key_press_event() else {
+//!             continue;
+//!         };
+//!         if key == KeyEvent::ctrl('c') {
+//!             return Ok(());
+//!         }
+//!         if let KeyCode::Char(c) = key.code {
+//!             write!(stdout, "{c}")?;
+//!             stdout.flush()?;
 //!         }
 //!     }
-//!     Ok(())
-//! }
-//!
-//! fn is_control_c(key_event: KeyEvent) -> bool {
-//!     let ctrl = key_event.modifiers.contains(KeyModifiers::CONTROL);
-//!     let c = key_event.code.is_char('c');
-//!     ctrl && c
 //! }
 //! ```
+//!
+//! [`enable_raw_mode`]: crate::terminal::enable_raw_mode
+//! [`disable_raw_mode`]: crate::terminal::disable_raw_mode
+//!
+//! ## Examples
+//!
+//! ```no_run
+//! use crossterm::{
+//!     execute,
+//!     terminal::{ScrollUp, SetSize, size},
+//! };
+//! use std::io::{self, Write};
+//!
+//! fn main() -> io::Result<()> {
+//!     let (cols, rows) = size()?;
+//!     // Resize terminal and scroll up.
+//!     execute!(io::stdout(), SetSize(10, 10), ScrollUp(5))?;
+//!
+//!     // Be a good citizen, cleanup
+//!     execute!(io::stdout(), SetSize(cols, rows))?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! For manual execution control check out [crossterm::queue](../macro.queue.html).
 
 use std::{fmt, io};
 
@@ -220,13 +239,17 @@ impl Command for EnableLineWrap {
 /// # Notes
 ///
 /// * Commands must be executed/queued for execution otherwise they do nothing.
-/// * Use [LeaveAlternateScreen](./struct.LeaveAlternateScreen.html) command to leave the entered alternate screen.
+/// * Use [LeaveAlternateScreen](./struct.LeaveAlternateScreen.html) command to leave the entered
+///   alternate screen.
 ///
 /// # Examples
 ///
 /// ```no_run
+/// use crossterm::{
+///     execute,
+///     terminal::{EnterAlternateScreen, LeaveAlternateScreen},
+/// };
 /// use std::io::{self, Write};
-/// use crossterm::{execute, terminal::{EnterAlternateScreen, LeaveAlternateScreen}};
 ///
 /// fn main() -> io::Result<()> {
 ///     execute!(io::stdout(), EnterAlternateScreen)?;
@@ -236,7 +259,6 @@ impl Command for EnableLineWrap {
 ///     execute!(io::stdout(), LeaveAlternateScreen)
 /// }
 /// ```
-///
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EnterAlternateScreen;
 
@@ -263,8 +285,11 @@ impl Command for EnterAlternateScreen {
 /// # Examples
 ///
 /// ```no_run
+/// use crossterm::{
+///     execute,
+///     terminal::{EnterAlternateScreen, LeaveAlternateScreen},
+/// };
 /// use std::io::{self, Write};
-/// use crossterm::{execute, terminal::{EnterAlternateScreen, LeaveAlternateScreen}};
 ///
 /// fn main() -> io::Result<()> {
 ///     execute!(io::stdout(), EnterAlternateScreen)?;
@@ -274,7 +299,6 @@ impl Command for EnterAlternateScreen {
 ///     execute!(io::stdout(), LeaveAlternateScreen)
 /// }
 /// ```
-///
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LeaveAlternateScreen;
 
@@ -291,9 +315,102 @@ impl Command for LeaveAlternateScreen {
     }
 }
 
+/// A command that enables the alternate scroll mode.
+///
+/// When enabled, scrolling while on the alternate screen sends cursor-up/down
+/// key events instead of moving the normal scrollback buffer.
+/// See <https://invisible-island.net/xterm/manpage/xterm.html#VT100-Widget-Resources:alternateScroll>.
+///
+/// Not supported on Windows.
+///
+/// # Examples
+///
+/// ```no_run
+/// use crossterm::{
+///     execute,
+///     terminal::{EnableAlternateScrollMode, EnterAlternateScreen},
+/// };
+/// use std::io;
+///
+/// fn main() -> io::Result<()> {
+///     execute!(
+///         io::stdout(),
+///         EnterAlternateScreen,
+///         EnableAlternateScrollMode
+///     )
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnableAlternateScrollMode;
+
+impl Command for EnableAlternateScrollMode {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?1007h"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Alternate scroll mode is not supported on the legacy Windows API.",
+        ))
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        false
+    }
+}
+
+/// A command that disables the alternate scroll mode.
+///
+/// See <https://invisible-island.net/xterm/manpage/xterm.html#VT100-Widget-Resources:alternateScroll>.
+///
+/// Not supported on Windows.
+///
+/// # Examples
+///
+/// ```no_run
+/// use crossterm::{
+///     execute,
+///     terminal::{DisableAlternateScrollMode, LeaveAlternateScreen},
+/// };
+/// use std::io;
+///
+/// fn main() -> io::Result<()> {
+///     execute!(
+///         io::stdout(),
+///         DisableAlternateScrollMode,
+///         LeaveAlternateScreen
+///     )
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisableAlternateScrollMode;
+
+impl Command for DisableAlternateScrollMode {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str(csi!("?1007l"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Alternate scroll mode is not supported on the legacy Windows API.",
+        ))
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        false
+    }
+}
+
 /// Different ways to clear the terminal buffer.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
+#[non_exhaustive]
 pub enum ClearType {
     /// All cells.
     All,
@@ -307,6 +424,10 @@ pub enum ClearType {
     CurrentLine,
     /// All cells from the cursor position until the new line.
     UntilNewLine,
+    /// All cells from the start of the line up to and including the cursor position.
+    ///
+    /// The cursor does not move.
+    FromLineStart,
 }
 
 /// A command that scrolls the terminal screen a given number of rows up.
@@ -355,7 +476,7 @@ impl Command for ScrollDown {
 
 /// A command that clears the terminal screen buffer.
 ///
-/// See the [`ClearType`](enum.ClearType.html) enum.
+/// See the [`ClearType`] enum.
 ///
 /// # Notes
 ///
@@ -372,6 +493,7 @@ impl Command for Clear {
             ClearType::FromCursorUp => csi!("1J"),
             ClearType::CurrentLine => csi!("2K"),
             ClearType::UntilNewLine => csi!("K"),
+            ClearType::FromLineStart => csi!("1K"),
         })
     }
 
@@ -410,7 +532,7 @@ pub struct SetTitle<T>(pub T);
 
 impl<T: fmt::Display> Command for SetTitle<T> {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, "\x1B]0;{}\x07", &self.0)
+        write!(f, "\x1B]0;{}\x07", self.0)
     }
 
     #[cfg(windows)]
@@ -424,23 +546,29 @@ impl<T: fmt::Display> Command for SetTitle<T> {
 /// # Notes
 ///
 /// * Commands must be executed/queued for execution otherwise they do nothing.
-/// * Use [EndSynchronizedUpdate](./struct.EndSynchronizedUpdate.html) command to leave the entered alternate screen.
+/// * Use [EndSynchronizedUpdate](./struct.EndSynchronizedUpdate.html) command to leave the entered
+///   alternate screen.
 ///
-/// When rendering the screen of the terminal, the Emulator usually iterates through each visible grid cell and
-/// renders its current state. With applications updating the screen at a higher frequency this can cause tearing.
+/// When rendering the screen of the terminal, the Emulator usually iterates through each visible
+/// grid cell and renders its current state. With applications updating the screen at a higher
+/// frequency this can cause tearing.
 ///
 /// This mode attempts to mitigate that.
 ///
-/// When the synchronization mode is enabled following render calls will keep rendering the last rendered state.
-/// The terminal Emulator keeps processing incoming text and sequences. When the synchronized update mode is disabled
-/// again the renderer may fetch the latest screen buffer state again, effectively avoiding the tearing effect
-/// by unintentionally rendering in the middle a of an application screen update.
+/// When the synchronization mode is enabled following render calls will keep rendering the last
+/// rendered state. The terminal Emulator keeps processing incoming text and sequences. When the
+/// synchronized update mode is disabled again the renderer may fetch the latest screen buffer state
+/// again, effectively avoiding the tearing effect by unintentionally rendering in the middle a of
+/// an application screen update.
 ///
 /// # Examples
 ///
 /// ```no_run
+/// use crossterm::{
+///     execute,
+///     terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate},
+/// };
 /// use std::io::{self, Write};
-/// use crossterm::{execute, terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate}};
 ///
 /// fn main() -> io::Result<()> {
 ///     execute!(io::stdout(), BeginSynchronizedUpdate)?;
@@ -451,7 +579,6 @@ impl<T: fmt::Display> Command for SetTitle<T> {
 ///     Ok(())
 /// }
 /// ```
-///
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BeginSynchronizedUpdate;
 
@@ -477,23 +604,29 @@ impl Command for BeginSynchronizedUpdate {
 /// # Notes
 ///
 /// * Commands must be executed/queued for execution otherwise they do nothing.
-/// * Use [BeginSynchronizedUpdate](./struct.BeginSynchronizedUpdate.html) to enter the alternate screen.
+/// * Use [BeginSynchronizedUpdate](./struct.BeginSynchronizedUpdate.html) to enter the alternate
+///   screen.
 ///
-/// When rendering the screen of the terminal, the Emulator usually iterates through each visible grid cell and
-/// renders its current state. With applications updating the screen a at higher frequency this can cause tearing.
+/// When rendering the screen of the terminal, the Emulator usually iterates through each visible
+/// grid cell and renders its current state. With applications updating the screen a at higher
+/// frequency this can cause tearing.
 ///
 /// This mode attempts to mitigate that.
 ///
-/// When the synchronization mode is enabled following render calls will keep rendering the last rendered state.
-/// The terminal Emulator keeps processing incoming text and sequences. When the synchronized update mode is disabled
-/// again the renderer may fetch the latest screen buffer state again, effectively avoiding the tearing effect
-/// by unintentionally rendering in the middle a of an application screen update.
+/// When the synchronization mode is enabled following render calls will keep rendering the last
+/// rendered state. The terminal Emulator keeps processing incoming text and sequences. When the
+/// synchronized update mode is disabled again the renderer may fetch the latest screen buffer state
+/// again, effectively avoiding the tearing effect by unintentionally rendering in the middle a of
+/// an application screen update.
 ///
 /// # Examples
 ///
 /// ```no_run
+/// use crossterm::{
+///     execute,
+///     terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate},
+/// };
 /// use std::io::{self, Write};
-/// use crossterm::{execute, terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate}};
 ///
 /// fn main() -> io::Result<()> {
 ///     execute!(io::stdout(), BeginSynchronizedUpdate)?;
@@ -504,7 +637,6 @@ impl Command for BeginSynchronizedUpdate {
 ///     Ok(())
 /// }
 /// ```
-///
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EndSynchronizedUpdate;
 
@@ -537,6 +669,17 @@ mod tests {
     use crate::execute;
 
     use super::*;
+
+    #[test]
+    fn clear_from_line_start_writes_erase_to_line_start() {
+        let mut output = String::new();
+
+        Clear(ClearType::FromLineStart)
+            .write_ansi(&mut output)
+            .unwrap();
+
+        assert_eq!(output, "\x1B[1K");
+    }
 
     // Test is disabled, because it's failing on Travis CI
     #[test]
