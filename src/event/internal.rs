@@ -38,7 +38,7 @@ where
             Some(reader) => reader,
             None => return Ok(false),
         };
-        (reader, poll_timeout.leftover())
+        (reader, poll_timeout.leftover().or(Some(timeout)))
     } else {
         (lock_event_reader(), None)
     };

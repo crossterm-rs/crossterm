@@ -59,6 +59,8 @@
 
 ## Fixed 🐛
 
+- Report terminal hangup as `UnexpectedEof`, including Linux PTY reads that return `EIO`
+  while the terminal is closing. `EventStream` reports EOF once and then ends.
 - Fix `terminal::size` and `Event::Resize` on Windows reporting `65535` when the console reports
   a zero or negative dimension, such as a zero-height window (#578, #786). Negative dimensions now
   report `0`.
@@ -85,6 +87,9 @@
 - Fix `Colors::from(Colored::UnderlineColor(_))` setting the background
   color. `Colors` has no underline field, so the color is now dropped
   instead of being applied to the background.
+- Keep unread Unix Mio input available after a wake or resize shares its
+  readiness batch. Incomplete input returns to polling instead of blocking
+  on a second read (#1173).
 - Fix emoji and other characters outside the Basic Multilingual Plane being dropped
   on Windows when pasted into Windows Terminal or inserted from the emoji panel (#1072).
 - Fix characters entered as Windows Alt codes being reported as key releases. The console
