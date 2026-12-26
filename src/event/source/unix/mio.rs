@@ -6,7 +6,10 @@ use signal_hook_mio::v1_0::Signals;
 #[cfg(feature = "event-stream")]
 use crate::event::sys::Waker;
 use crate::event::{
-    Event, internal::InternalEvent, source::EventSource, sys::unix::parse::parse_event,
+    Event,
+    internal::InternalEvent,
+    source::EventSource,
+    sys::unix::parse::{OSC_PAYLOAD_MAX, parse_event},
     timeout::PollTimeout,
 };
 use crate::terminal::sys::file_descriptor::{FileDesc, tty_fd};
@@ -98,16 +101,25 @@ impl EventSource for UnixInternalEventSource {
                             match self.tty_fd.read(&mut self.tty_buffer) {
                                 Ok(read_count) => {
                                     if read_count > 0 {
-                                        self.parser.advance(
-                                            &self.tty_buffer[..read_count],
-                                            read_count == TTY_BUFFER_SIZE,
-                                        );
+                                        // More data may already be on its way within
+                                        // this drain: only reaching WouldBlock below
+                                        // decides a lone ESC is a keypress, so a
+                                        // sequence split across reads is not leaked
+                                        // as keys.
+                                        self.parser.advance(&self.tty_buffer[..read_count], true);
                                     }
                                 }
                                 Err(e) => {
                                     // No more data to read at the moment. We will receive another
                                     // event
                                     if e.kind() == io::ErrorKind::WouldBlock {
+                                        // Drained: a buffered lone ESC is a keypress
+                                        // now; an incomplete sequence keeps waiting
+                                        // for its rest.
+                                        self.parser.flush();
+                                        if let Some(event) = self.parser.next() {
+                                            return Ok(Some(event));
+                                        }
                                         break;
                                     }
                                     // once more data is available to read.
@@ -164,6 +176,11 @@ impl EventSource for UnixInternalEventSource {
 struct Parser {
     buffer: Vec<u8>,
     internal_events: VecDeque<InternalEvent>,
+    /// Swallowing an oversized OSC payload up to its own terminator, so its
+    /// bytes never leak into the application as keys.
+    discarding: bool,
+    /// The last swallowed byte was ESC: the next one may be ST's `\`.
+    discard_esc: bool,
 }
 
 impl Default for Parser {
@@ -186,6 +203,8 @@ impl Default for Parser {
             // method implementation, all events are consumed before the next TTY_BUFFER
             // is processed -> events pushed.
             internal_events: VecDeque::with_capacity(128),
+            discarding: false,
+            discard_esc: false,
         }
     }
 }
@@ -194,6 +213,11 @@ impl Parser {
     fn advance(&mut self, buffer: &[u8], more: bool) {
         for (idx, byte) in buffer.iter().enumerate() {
             let more = idx + 1 < buffer.len() || more;
+
+            if self.discarding {
+                self.discard_byte(*byte);
+                continue;
+            }
 
             self.buffer.push(*byte);
 
@@ -210,9 +234,49 @@ impl Parser {
                     // Event can't be parsed (not enough parameters, parameter is not a number,
                     // ...). Clear the buffer and continue with another
                     // sequence.
+                    if self.buffer.starts_with(b"\x1B]") && self.buffer.len() > OSC_PAYLOAD_MAX + 2
+                    {
+                        // An OSC payload past the cap: the rest of that sequence
+                        // must not leak as keys, so swallow up to its terminator.
+                        self.discarding = true;
+                    }
                     self.buffer.clear();
                 }
             }
+        }
+    }
+
+    /// Swallow one byte of a discarded OSC payload, up to and including its
+    /// BEL or ST terminator.
+    fn discard_byte(&mut self, byte: u8) {
+        match byte {
+            b'\x07' => {
+                self.discarding = false;
+                self.discard_esc = false;
+            }
+            b'\x1B' => self.discard_esc = true,
+            b'\\' if self.discard_esc => {
+                self.discarding = false;
+                self.discard_esc = false;
+            }
+            _ => self.discard_esc = false,
+        }
+    }
+
+    /// Emit any buffered bytes as a complete event with `more=false`: a lone
+    /// ESC becomes a keypress, an incomplete sequence keeps waiting for its
+    /// rest. Called when a drain of the tty would block.
+    fn flush(&mut self) {
+        if self.buffer.is_empty() {
+            return;
+        }
+        match parse_event(&self.buffer, false) {
+            Ok(Some(ie)) => {
+                self.internal_events.push_back(ie);
+                self.buffer.clear();
+            }
+            Ok(None) => {}
+            Err(_) => self.buffer.clear(),
         }
     }
 }
@@ -222,5 +286,116 @@ impl Iterator for Parser {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.internal_events.pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::KeyCode;
+
+    fn collect(chunks: &[&[u8]]) -> Vec<InternalEvent> {
+        let mut parser = Parser::default();
+        let last = chunks.len() - 1;
+        for (idx, chunk) in chunks.iter().enumerate() {
+            parser.advance(chunk, idx != last);
+        }
+        parser.collect()
+    }
+
+    #[test]
+    fn osc_event_then_key() {
+        assert_eq!(
+            collect(&[b"\x1B]10;rgb:ff/ff/ff\x07a"]),
+            vec![
+                InternalEvent::Event(Event::Osc("10;rgb:ff/ff/ff".to_owned())),
+                InternalEvent::Event(Event::Key(KeyCode::Char('a').into())),
+            ],
+        );
+    }
+
+    #[test]
+    fn osc_st_split_across_reads() {
+        assert_eq!(
+            collect(&[b"\x1B]0;tit", b"le\x1B", b"\\x"]),
+            vec![
+                InternalEvent::Event(Event::Osc("0;title".to_owned())),
+                InternalEvent::Event(Event::Key(KeyCode::Char('x').into())),
+            ],
+        );
+    }
+
+    #[test]
+    fn osc_payload_spanning_reads() {
+        let mut sequence = b"\x1B]5522;".to_vec();
+        sequence.extend(std::iter::repeat_n(b'a', 4096));
+        sequence.push(b'\x07');
+        assert_eq!(
+            collect(&[&sequence[..2048], &sequence[2048..]]),
+            vec![InternalEvent::Event(Event::Osc(format!(
+                "5522;{}",
+                "a".repeat(4096)
+            )))],
+        );
+    }
+
+    #[test]
+    fn split_sequence_start_waits_for_the_drain() {
+        // A leading ESC at a read boundary is not a keypress while the drain
+        // may still deliver the rest of the sequence.
+        let mut parser = Parser::default();
+        parser.advance(b"\x1B", true);
+        assert!(parser.next().is_none());
+        parser.advance(b"]5522;type=read:status=DONE\x1B\\", true);
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Osc(
+                "5522;type=read:status=DONE".to_owned()
+            )))
+        );
+        assert!(parser.next().is_none());
+    }
+
+    #[test]
+    fn flush_resolves_a_lone_esc() {
+        let mut parser = Parser::default();
+        parser.advance(b"\x1B", true);
+        assert!(parser.next().is_none());
+        parser.flush();
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Key(KeyCode::Esc.into())))
+        );
+    }
+
+    #[test]
+    fn flush_keeps_an_incomplete_sequence() {
+        let mut parser = Parser::default();
+        parser.advance(b"\x1B]5522;type=read", true);
+        parser.flush();
+        assert!(parser.next().is_none());
+        parser.advance(b":status=DONE\x1B\\", true);
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Osc(
+                "5522;type=read:status=DONE".to_owned()
+            )))
+        );
+    }
+
+    #[test]
+    fn oversized_osc_is_discarded_without_leaking() {
+        let mut parser = Parser::default();
+        let mut sequence = b"\x1B]".to_vec();
+        sequence.extend(std::iter::repeat_n(b'a', OSC_PAYLOAD_MAX + 16));
+        sequence.push(b'\x07');
+        sequence.push(b'x');
+        parser.advance(&sequence, true);
+        // The overflowed payload is swallowed up to its terminator; only the
+        // key after it is delivered, none of the payload leaks as keys.
+        assert_eq!(
+            parser.collect::<Vec<_>>(),
+            vec![InternalEvent::Event(Event::Key(KeyCode::Char('x').into()))]
+        );
     }
 }
