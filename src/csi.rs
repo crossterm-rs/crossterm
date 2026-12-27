@@ -259,7 +259,7 @@ mod tests {
     #[case::ansi_colors(SetColors(Colors::new(ANSI, ANSI)), "\x1B[38;5;255;48;5;255m")]
     #[case::foreground(SetForegroundColor(WHITE), "\x1B[38;2;255;255;255m")]
     #[case::background(SetBackgroundColor(WHITE), "\x1B[48;2;255;255;255m")]
-    #[case::underline(SetUnderlineColor(WHITE), "\x1B[58;2;255;255;255m")]
+    #[case::underline(SetUnderlineColor(WHITE), "\x1B[58:2::255:255:255m")]
     #[case::move_to(MoveTo(MAX - 1, MAX - 1), "\x1B[65535;65535H")]
     #[case::move_to_next_line(MoveToNextLine(MAX), "\x1B[65535E")]
     #[case::move_to_previous_line(MoveToPreviousLine(MAX), "\x1B[65535F")]
