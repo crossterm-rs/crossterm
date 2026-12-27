@@ -1,9 +1,10 @@
-use std::fmt::Display;
+use std::fmt::{self, Display};
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 use super::super::SetAttribute;
+use crate::csi::CsiPart;
 
 // This macro generates the Attribute enum, its iterator
 // function, and the static array containing the sgr code
@@ -184,9 +185,19 @@ impl Attribute {
     ///
     /// See <https://en.wikipedia.org/wiki/ANSI_escape_code#SGR_parameters>
     pub fn sgr(self) -> String {
-        if (self as usize) > 4 && (self as usize) < 9 {
-            return "4:".to_string() + SGR[self as usize].to_string().as_str();
+        let mut sgr = String::new();
+        self.write_to(&mut sgr)
+            .expect("writing to a String can't fail");
+        sgr
+    }
+}
+
+impl CsiPart for Attribute {
+    fn write_to(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        // The underline styles are sub-parameters of underline (SGR 4).
+        if (*self as usize) > 4 && (*self as usize) < 9 {
+            f.write_str("4:")?;
         }
-        SGR[self as usize].to_string()
+        (SGR[*self as usize] as u16).write_to(f)
     }
 }

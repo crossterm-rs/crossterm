@@ -6,7 +6,7 @@ use bitflags::bitflags;
 use super::sys;
 #[cfg(doc)]
 use super::{KeyEvent, KeyEventKind};
-use crate::{Command, csi};
+use crate::{Command, csi, csi::write_csi};
 
 bitflags! {
     /// Represents special flags that tell compatible terminals to add extra information to keyboard events.
@@ -215,7 +215,7 @@ pub struct PushKeyboardEnhancementFlags(pub KeyboardEnhancementFlags);
 
 impl Command for PushKeyboardEnhancementFlags {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, "{}{}u", csi!(">"), self.0.bits())
+        write_csi!(f, ">", self.0.bits(), "u")
     }
 
     #[cfg(windows)]

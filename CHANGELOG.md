@@ -31,6 +31,8 @@
 - Reject `ansi_(value)` and `rgb_(r,g,b)` color strings with missing, extra or misplaced
   parentheses when deserializing with serde, such as `ansi_(5` or `5)ansi_(`. These used to be read
   as valid colors.
+- Mark `ClearType` `#[non_exhaustive]`. Matches on it outside crossterm need a wildcard arm.
+  This lets later releases add variants without another breaking change.
 
 ## Added ⭐
 
@@ -48,10 +50,19 @@
 - Add `cursor::position_to` to send the cursor position query to a caller-chosen writer on Unix
   instead of stdout. `cursor::position` writes to stdout as before, and on Windows `position_to`
   reads the console position and ignores the writer (#1231).
+- Add `ClearType::FromLineStart`, which clears from the start of the line up to and including the
+  cursor cell and leaves the cursor in place (#983).
+- Add `double_underlined`, `undercurled`, `underdotted` and `underdashed` to `Stylize`, such as
+  `"typo".undercurled()` (#904).
+- Add `terminal::SetScrollingRegion` and `terminal::ResetScrollingRegion`, to scroll some rows of the
+  screen and leave the others in place, such as a status line.
 
 ## Changed ⚙️
 
 - Migrate the crate to the Rust 2024 edition. This does not raise the MSRV beyond Rust 1.85.
+- Speed up color, attribute and cursor commands by writing each control sequence in a single write.
+  Setting two RGB colors used to take 17. This more than doubles the frame rate of an app that
+  changes the color of every cell.
 
 ## Fixed 🐛
 
@@ -68,6 +79,9 @@
   `CSI 34 ~`, as macOS Terminal does for Shift+F7 to Shift+F12.
 - Reject a `+` in color strings when deserializing with serde, such as `#+f+f+f` or `ansi_(+5)`.
   These used to be read as valid colors.
+- Parse `ESC ESC` as Alt+Esc on Unix, rather than a plain Esc with the Alt dropped, and
+  `ESC ESC [ A` as Alt+Up. Two quick Esc presses that arrive in one read are now Alt+Esc too.
+  They used to be a single Esc. If your app uses a double Esc, treat Alt+Esc the same way (#1143).
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
@@ -86,6 +100,8 @@
 - Keep unread Unix Mio input available after a wake or resize shares its
   readiness batch. Incomplete input returns to polling instead of blocking
   on a second read (#1173).
+- Fix keypad 5 being dropped on Unix when Num Lock is off. It is now `KeyCode::KeypadBegin` with
+  `KeyEventState::KEYPAD` (#1169).
 - Fix emoji and other characters outside the Basic Multilingual Plane being dropped
   on Windows when pasted into Windows Terminal or inserted from the emoji panel (#1072).
 - Fix characters entered as Windows Alt codes being reported as key releases. The console
@@ -115,6 +131,8 @@
 - Fix `SetUnderlineColor` returning an error, and `SetStyle` with an underline color panicking, on
   legacy Windows consoles without ANSI support. The underline color is now ignored there, like
   attributes (#831).
+- Fix `execute!` evaluating its writer twice, which panicked with a `RefCell` borrow, such as
+  `execute!(writer.borrow_mut(), ..)`, and deadlocked with a `Mutex` lock (#1028).
 
 # Version 0.29
 

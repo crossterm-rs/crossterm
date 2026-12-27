@@ -70,6 +70,10 @@ pub(crate) fn parse_event(
                                     KeyEvent::from(KeyCode::Enter)
                                         .with_state(KeyEventState::KEYPAD),
                                 )))),
+                                b'E' => Ok(Some(InternalEvent::Event(Event::Key(
+                                    KeyEvent::from(KeyCode::KeypadBegin)
+                                        .with_state(KeyEventState::KEYPAD),
+                                )))),
                                 // F1-F4
                                 val @ b'P'..=b'S' => Ok(Some(InternalEvent::Event(Event::Key(
                                     KeyCode::F(1 + val - b'P').into(),
@@ -79,7 +83,8 @@ pub(crate) fn parse_event(
                         }
                     }
                     b'[' => parse_csi(buffer),
-                    b'\x1B' => Ok(Some(InternalEvent::Event(Event::Key(KeyCode::Esc.into())))),
+                    // Anything else, a second ESC included, is that key with Alt held:
+                    // ESC ESC is Alt+Esc, and ESC ESC [ A is Alt+Up.
                     _ => parse_event(&buffer[1..], input_available).map(|event_option| {
                         event_option.map(|event| {
                             if let InternalEvent::Event(Event::Key(key_event)) = event {
@@ -165,6 +170,9 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         b'B' => Some(Event::Key(KeyCode::Down.into())),
         b'H' => Some(Event::Key(KeyCode::Home.into())),
         b'F' => Some(Event::Key(KeyCode::End.into())),
+        b'E' => Some(Event::Key(
+            KeyEvent::from(KeyCode::KeypadBegin).with_state(KeyEventState::KEYPAD),
+        )),
         b'Z' => Some(Event::Key(KeyEvent::new_with_kind(
             KeyCode::BackTab,
             KeyModifiers::SHIFT,
@@ -369,6 +377,7 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
         b'B' => KeyCode::Down,
         b'C' => KeyCode::Right,
         b'D' => KeyCode::Left,
+        b'E' => KeyCode::KeypadBegin,
         b'F' => KeyCode::End,
         b'H' => KeyCode::Home,
         b'P' => KeyCode::F(1),
@@ -378,7 +387,15 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
         _ => return Err(could_not_parse_event_error()),
     };
 
-    let input_event = Event::Key(KeyEvent::new_with_kind(keycode, modifiers, kind));
+    // The other keys here can be on or off the keypad. The terminal doesn't say which.
+    let state = match keycode {
+        KeyCode::KeypadBegin => KeyEventState::KEYPAD,
+        _ => KeyEventState::NONE,
+    };
+
+    let input_event = Event::Key(KeyEvent::new_with_kind_and_state(
+        keycode, modifiers, kind, state,
+    ));
 
     Ok(Some(InternalEvent::Event(input_event)))
 }
@@ -610,7 +627,7 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
 /// First parameter of xterm's modifyOtherKeys form, `CSI 27 ; modifiers ; codepoint ~`.
 ///
 /// This is a fixed marker, not a key code. The key is in the third parameter.
-const MODIFY_OTHER_KEYS: u8 = 27;
+const MODIFY_OTHER_KEYS: u16 = 27;
 
 pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
     assert!(buffer.starts_with(b"\x1B[")); // ESC [
@@ -626,7 +643,7 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
         .next()
         .ok_or_else(could_not_parse_event_error)?
         .split(':');
-    let first = next_parsed::<u8>(&mut key_codes)?;
+    let first = next_parsed::<u16>(&mut key_codes)?;
 
     // This carries the same key as the `CSI codepoint ; modifiers u` form, so it is parsed as that
     // form.
@@ -652,6 +669,14 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
             (KeyModifiers::NONE, KeyEventKind::Press, KeyEventState::NONE)
         };
 
+    // The kitty keyboard protocol allows `CSI 57427 ~` as well as `CSI E` for keypad Begin.
+    if first == 57427 {
+        let key_event = KeyEvent::new_with_kind(KeyCode::KeypadBegin, modifiers, kind)
+            .with_state(state | KeyEventState::KEYPAD);
+        return Ok(Some(InternalEvent::Event(Event::Key(key_event))));
+    }
+
+    let first = u8::try_from(first).map_err(|_| could_not_parse_event_error())?;
     let keycode = match first {
         1 | 7 => KeyCode::Home,
         2 => KeyCode::Insert,
@@ -739,6 +764,17 @@ pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEv
     assert!(buffer.starts_with(b"\x1B[<")); // ESC [ <
 
     if !buffer.ends_with(b"m") && !buffer.ends_with(b"M") {
+        // Any other final byte (0x40..=0x7E) ends the sequence too. Keep waiting after one and
+        // the reader swallows later input, as with unrecognised CSI ? sequences (#1104).
+        //
+        // These final bytes don't end it, because the rest would be read as typed text:
+        // - `N` and `a`: VS Code can send `ESC [ < 0 ; NaN ; NaN m` when a click opens a link
+        //   (https://github.com/microsoft/vscode/issues/328696).
+        // - `[`: a report that was cut short, followed by another escape sequence.
+        let last_byte = buffer[buffer.len() - 1];
+        if matches!(last_byte, 0x40..=0x7E) && !matches!(last_byte, b'N' | b'a' | b'[') {
+            return Err(could_not_parse_event_error());
+        }
         return Ok(None);
     }
 
@@ -1045,6 +1081,20 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_event_alt_esc() {
+        let alt = |code: KeyCode| {
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                code,
+                KeyModifiers::ALT,
+            ))))
+        };
+        assert_eq!(parse_event(b"\x1B\x1B", false).unwrap(), alt(KeyCode::Esc));
+        // More input may complete a longer sequence, as after a lone ESC.
+        assert_eq!(parse_event(b"\x1B\x1B", true).unwrap(), None);
+        assert_eq!(parse_event(b"\x1B\x1B[A", false).unwrap(), alt(KeyCode::Up));
+    }
+
+    #[test]
     fn test_parse_csi_cursor_position() {
         assert_eq!(
             parse_csi_cursor_position(b"\x1B[20;10R").unwrap(),
@@ -1189,6 +1239,36 @@ mod tests {
             Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
                 KeyCode::Delete
             )))),
+        );
+    }
+
+    #[rstest]
+    #[case(b"\x1B[E")]
+    #[case(b"\x1B[1E")]
+    #[case(b"\x1BOE")]
+    #[case(b"\x1B[57427~")]
+    #[case(b"\x1B[57427u")]
+    fn test_parse_keypad_begin(#[case] sequence: &[u8]) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::from(KeyCode::KeypadBegin).with_state(KeyEventState::KEYPAD)
+            ))),
+        );
+    }
+
+    #[rstest]
+    #[case(b"\x1B[1;5:3E")]
+    #[case(b"\x1B[57427;5:3~")]
+    #[case(b"\x1B[57427;5:3u")]
+    fn test_parse_keypad_begin_modifiers_and_kind(#[case] sequence: &[u8]) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::new(KeyCode::KeypadBegin, KeyModifiers::CONTROL)
+                    .with_kind(KeyEventKind::Release)
+                    .with_state(KeyEventState::KEYPAD)
+            ))),
         );
     }
 
@@ -1765,5 +1845,52 @@ mod tests {
     fn test_parse_csi_keyboard_enhancement_flags_rejects_malformed_reply(#[case] reply: &str) {
         // The `u` ends the sequence, so waiting for more bytes would swallow the following input.
         assert!(parse_event(format!("\x1B[?{reply}u").as_bytes(), false).is_err());
+    }
+
+    #[test]
+    fn test_unrecognised_csi_sgr_mouse_final_byte_is_error_not_incomplete() {
+        // SGR mouse sequences end in M or m. Any other final byte
+        // (0x40..=0x7E) still ends the sequence, so returning Ok(None)
+        // wedges the reader and swallows later input, as in #1104.
+        let r = parse_event(b"\x1B[<0;10;20X", false);
+        assert!(
+            r.is_err(),
+            "finished unrecognised CSI < sequence must be Err, got {r:?}"
+        );
+        let r = parse_event(b"\x1B[<0;10;20~", false);
+        assert!(
+            r.is_err(),
+            "finished unrecognised CSI < sequence must be Err, got {r:?}"
+        );
+        // A prefix without a final byte is genuinely incomplete and
+        // must keep waiting for more bytes.
+        let r = parse_event(b"\x1B[<0;10;20", false);
+        assert!(
+            matches!(r, Ok(None)),
+            "incomplete CSI < sequence must be Ok(None), got {r:?}"
+        );
+        let r = parse_event(b"\x1B[<", false);
+        assert!(
+            matches!(r, Ok(None)),
+            "incomplete CSI < sequence must be Ok(None), got {r:?}"
+        );
+    }
+
+    #[test]
+    fn test_csi_sgr_mouse_nan_coordinates_are_one_sequence() {
+        let incomplete = parse_event(b"\x1B[<0;N", true);
+        assert!(matches!(incomplete, Ok(None)), "got {incomplete:?}");
+        let incomplete = parse_event(b"\x1B[<0;NaN;Na", true);
+        assert!(matches!(incomplete, Ok(None)), "got {incomplete:?}");
+        let finished = parse_event(b"\x1B[<0;NaN;NaNm", false);
+        assert!(finished.is_err(), "got {finished:?}");
+    }
+
+    #[test]
+    fn test_csi_sgr_mouse_cut_short_by_another_sequence_is_dropped_with_it() {
+        let incomplete = parse_event(b"\x1B[<0;10\x1B[", true);
+        assert!(matches!(incomplete, Ok(None)), "got {incomplete:?}");
+        let finished = parse_event(b"\x1B[<0;10\x1B[<0;5;5M", false);
+        assert!(finished.is_err(), "got {finished:?}");
     }
 }
