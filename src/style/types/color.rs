@@ -284,54 +284,45 @@ impl<'de> serde::de::Deserialize<'de> for Color {
             where
                 E: serde::de::Error,
             {
-                if let Ok(c) = Color::try_from(value) {
-                    Ok(c)
-                } else {
-                    if value.contains("ansi") {
-                        // strip away `ansi_(..)' and get the inner value between parenthesis.
-                        let results = value.replace("ansi_(", "").replace(")", "");
-
-                        let ansi_val = results.parse::<u8>();
-
-                        if let Ok(ansi) = ansi_val {
-                            return Ok(Color::AnsiValue(ansi));
-                        }
-                    } else if value.contains("rgb") {
-                        // strip away `rgb_(..)' and get the inner values between parenthesis.
-                        let results = value
-                            .replace("rgb_(", "")
-                            .replace(")", "")
-                            .split(',')
-                            .map(|x| x.to_string())
-                            .collect::<Vec<String>>();
-
-                        if results.len() == 3 {
-                            let r = results[0].parse::<u8>();
-                            let g = results[1].parse::<u8>();
-                            let b = results[2].parse::<u8>();
-
-                            if let (Ok(r), Ok(g), Ok(b)) = (r, g, b) {
-                                return Ok(Color::Rgb { r, g, b });
-                            }
-                        }
-                    } else if let Some(hex) = value.strip_prefix('#') {
-                        if hex.is_ascii() && hex.len() == 6 {
-                            let r = u8::from_str_radix(&hex[0..2], 16);
-                            let g = u8::from_str_radix(&hex[2..4], 16);
-                            let b = u8::from_str_radix(&hex[4..6], 16);
-
-                            if let (Ok(r), Ok(g), Ok(b)) = (r, g, b) {
-                                return Ok(Color::Rgb { r, g, b });
-                            }
-                        }
-                    }
-
-                    Err(E::invalid_value(serde::de::Unexpected::Str(value), &self))
-                }
+                Color::try_from(value)
+                    .ok()
+                    .or_else(|| parse_color_value(value))
+                    .ok_or_else(|| E::invalid_value(serde::de::Unexpected::Str(value), &self))
             }
         }
 
         deserializer.deserialize_str(ColorVisitor)
+    }
+}
+
+/// Parses the `ansi_(value)`, `rgb_(r,g,b)` and `#rrggbb` forms.
+#[cfg(feature = "serde")]
+fn parse_color_value(value: &str) -> Option<Color> {
+    // No color contains a `+`, but the integer parsers below accept a leading one.
+    if value.contains('+') {
+        return None;
+    }
+
+    if let Some(hex) = value.strip_prefix('#') {
+        if hex.len() != 6 {
+            return None;
+        }
+        let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+        Some(Color::Rgb { r, g, b })
+    } else if let Some(rest) = value.strip_prefix("ansi_(") {
+        let index = rest.strip_suffix(')')?;
+        index.parse().ok().map(Color::AnsiValue)
+    } else if let Some(rest) = value.strip_prefix("rgb_(") {
+        let mut components = rest.strip_suffix(')')?.split(',');
+        let r = components.next()?.parse().ok()?;
+        let g = components.next()?.parse().ok()?;
+        let b = components.next()?.parse().ok()?;
+        if components.next().is_some() {
+            return None;
+        }
+        Some(Color::Rgb { r, g, b })
+    } else {
+        None
     }
 }
 
@@ -433,6 +424,10 @@ mod serde_tests {
     fn test_deserial_invalid_ansi_value() {
         assert!(serde_json::from_str::<Color>("\"ansi_(256)\"").is_err());
         assert!(serde_json::from_str::<Color>("\"ansi_(-1)\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"ansi_(+5)\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"ansi_(5\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"ansi_(5))\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"5)ansi_(\"").is_err());
     }
 
     #[test]
@@ -441,12 +436,21 @@ mod serde_tests {
             serde_json::from_str::<Color>("\"rgb_(255,255,255)\"").unwrap(),
             Color::from((255, 255, 255))
         );
+        assert_eq!(
+            serde_json::from_str::<Color>("\"rgb_(1,2,3)\"").unwrap(),
+            Color::from((1, 2, 3))
+        );
     }
 
     #[test]
     fn test_deserial_invalid_rgb() {
         assert!(serde_json::from_str::<Color>("\"rgb_(255,255,255,255)\"").is_err());
         assert!(serde_json::from_str::<Color>("\"rgb_(256,255,255)\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"rgb_(255,255)\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"rgb_(+1,+2,+3)\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"rgb_(1,2,3\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"rgb_(1,2,3))\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"1,2,3)rgb_(\"").is_err());
     }
 
     #[test]
@@ -459,12 +463,19 @@ mod serde_tests {
             serde_json::from_str::<Color>("\"#FFFFFF\"").unwrap(),
             Color::from((255, 255, 255))
         );
+        assert_eq!(
+            serde_json::from_str::<Color>("\"#010203\"").unwrap(),
+            Color::from((1, 2, 3))
+        );
     }
 
     #[test]
     fn test_deserial_invalid_rgb_hex() {
         assert!(serde_json::from_str::<Color>("\"#FFFFFFFF\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"#FFF\"").is_err());
         assert!(serde_json::from_str::<Color>("\"#FFGFFF\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"#+f+f+f\"").is_err());
+        assert!(serde_json::from_str::<Color>("\"#+fffff\"").is_err());
         // Ferris is 4 bytes so this will be considered the correct length.
         assert!(serde_json::from_str::<Color>("\"#ff🦀\"").is_err());
     }

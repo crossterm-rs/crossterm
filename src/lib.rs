@@ -66,7 +66,9 @@
 //!     [`EndHyperlink`](style/struct.EndHyperlink.html)
 //! - Module [`terminal`]
 //!   - Scrolling - [`ScrollUp`](terminal/struct.ScrollUp.html),
-//!     [`ScrollDown`](terminal/struct.ScrollDown.html)
+//!     [`ScrollDown`](terminal/struct.ScrollDown.html),
+//!     [`SetScrollingRegion`](terminal/struct.SetScrollingRegion.html),
+//!     [`ResetScrollingRegion`](terminal/struct.ResetScrollingRegion.html)
 //!   - Miscellaneous - [`Clear`](terminal/struct.Clear.html),
 //!     [`SetSize`](terminal/struct.SetSize.html), [`SetTitle`](terminal/struct.SetTitle.html),
 //!     [`DisableLineWrap`](terminal/struct.DisableLineWrap.html),
@@ -314,4 +316,5 @@ pub mod clipboard;
 /// A module that exposes one function to check if the current terminal supports ANSI sequences.
 pub mod ansi_support;
 mod command;
+mod csi;
 pub(crate) mod macros;

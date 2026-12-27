@@ -151,8 +151,11 @@ jobs:
           toolchain: stable
 
       # Crossterm tests manipulate process-global terminal and environment state.
+      # Use an environment variable because the benchmarks don't accept `--test-threads`.
       - name: Run tests
-        run: cargo test --locked --all-targets --all-features -- --test-threads 1
+        run: cargo test --locked --all-targets --all-features
+        env:
+          RUST_TEST_THREADS: 1
 
   doctest:
     name: doctest

@@ -120,11 +120,12 @@ macro_rules! execute {
     ($writer:expr $(, $command:expr)* $(,)? ) => {{
         use ::std::io::Write;
 
-        // Queue each command, then flush
-        $crate::queue!($writer $(, $command)*)
-            .and_then(|()| {
-                ::std::io::Write::flush($writer.by_ref())
-            })
+        // Use the writer expression only once. It can have side effects, such as locking a `Mutex`
+        // or borrowing a `RefCell`, and the lock would be released between the commands and the
+        // flush.
+        ::std::result::Result::Ok($writer.by_ref())
+            $(.and_then(|writer| $crate::QueueableCommand::queue(writer, $command)))*
+            .and_then(|writer| ::std::io::Write::flush(writer))
     }}
 }
 
@@ -188,6 +189,7 @@ mod tests {
 
     #[cfg(not(windows))]
     mod unix {
+        use std::cell::RefCell;
         use std::fmt;
 
         use super::FakeWrite;
@@ -254,6 +256,31 @@ mod tests {
             let mut result = FakeWrite::default();
             execute!(&mut result, FakeCommand, FakeCommand,).unwrap();
             assert_eq!(&result.buffer, "cmdcmd");
+            assert!(result.flushed);
+        }
+
+        #[test]
+        fn test_execute_borrows_ref_cell_once() {
+            let result = RefCell::new(FakeWrite::default());
+            execute!(result.borrow_mut(), FakeCommand, FakeCommand).unwrap();
+            assert_eq!(result.borrow().buffer, "cmdcmd");
+            assert!(result.borrow().flushed);
+        }
+
+        #[test]
+        fn test_execute_evaluates_writer_once() {
+            let mut result = FakeWrite::default();
+            let mut evaluations = 0;
+            execute!(
+                {
+                    evaluations += 1;
+                    &mut result
+                },
+                FakeCommand
+            )
+            .unwrap();
+            assert_eq!(evaluations, 1);
+            assert_eq!(result.buffer, "cmd");
             assert!(result.flushed);
         }
 

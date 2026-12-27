@@ -118,6 +118,8 @@ impl_is_variant! {
 }
 
 /// Represents a mouse button.
+///
+/// The side buttons are reported only on Unix, in terminals that send them.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, PartialOrd, Ord, PartialEq, Eq, Clone, Copy, Hash)]
 #[non_exhaustive]
@@ -128,6 +130,12 @@ pub enum MouseButton {
     Right,
     /// Middle mouse button.
     Middle,
+    /// Back button, on the side of some mice. Also called X1 or button 8.
+    #[doc(alias = "X1")]
+    Back,
+    /// Forward button, on the side of some mice. Also called X2 or button 9.
+    #[doc(alias = "X2")]
+    Forward,
 }
 
 impl_is_variant! {
@@ -135,6 +143,8 @@ impl_is_variant! {
         Left => is_left,
         Right => is_right,
         Middle => is_middle,
+        Back => is_back,
+        Forward => is_forward,
     }
 }
 

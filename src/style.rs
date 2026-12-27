@@ -51,7 +51,7 @@
 //!
 //! Functions:
 //!
-//! Using functions from [`Stylize`](crate::style::Stylize) on a `String` or `&'static str` to color
+//! Using functions from [`Stylize`] on a `String` or `&'static str` to color
 //! it.
 //!
 //! ```no_run
@@ -91,7 +91,7 @@
 //!
 //! Functions:
 //!
-//! Using [`Stylize`](crate::style::Stylize) functions on a `String` or `&'static str` to set
+//! Using [`Stylize`] functions on a `String` or `&'static str` to set
 //! attributes to it.
 //!
 //! ```no_run
@@ -122,7 +122,7 @@ use std::{
 };
 
 use crate::command::execute_fmt;
-use crate::{Command, csi, impl_display};
+use crate::{Command, csi, csi::write_csi, impl_display};
 
 pub use self::{
     attributes::Attributes,
@@ -217,7 +217,7 @@ impl Command for SetForegroundColor {
         if Colored::ansi_color_disabled_memoized() {
             return Ok(());
         }
-        write!(f, csi!("{}m"), Colored::ForegroundColor(self.0))
+        write_csi!(f, Colored::ForegroundColor(self.0), "m")
     }
 
     #[cfg(windows)]
@@ -244,7 +244,7 @@ impl Command for SetBackgroundColor {
         if Colored::ansi_color_disabled_memoized() {
             return Ok(());
         }
-        write!(f, csi!("{}m"), Colored::BackgroundColor(self.0))
+        write_csi!(f, Colored::BackgroundColor(self.0), "m")
     }
 
     #[cfg(windows)]
@@ -271,14 +271,13 @@ impl Command for SetUnderlineColor {
         if Colored::ansi_color_disabled_memoized() {
             return Ok(());
         }
-        write!(f, csi!("{}m"), Colored::UnderlineColor(self.0))
+        write_csi!(f, Colored::UnderlineColor(self.0), "m")
     }
 
     #[cfg(windows)]
     fn execute_winapi(&self) -> std::io::Result<()> {
-        Err(std::io::Error::other(
-            "SetUnderlineColor not supported by winapi.",
-        ))
+        // underline colors are not supported by WinAPI.
+        Ok(())
     }
 }
 
@@ -322,15 +321,16 @@ impl Command for SetColors {
         // chars) vs `Esc[38;5;<fg>;48;5;<bg>m` (14 chars)
         match (self.0.foreground, self.0.background) {
             (Some(fg), Some(bg)) => {
-                write!(
+                write_csi!(
                     f,
-                    csi!("{};{}m"),
                     Colored::ForegroundColor(fg),
-                    Colored::BackgroundColor(bg)
+                    ";",
+                    Colored::BackgroundColor(bg),
+                    "m"
                 )
             }
-            (Some(fg), None) => write!(f, csi!("{}m"), Colored::ForegroundColor(fg)),
-            (None, Some(bg)) => write!(f, csi!("{}m"), Colored::BackgroundColor(bg)),
+            (Some(fg), None) => write_csi!(f, Colored::ForegroundColor(fg), "m"),
+            (None, Some(bg)) => write_csi!(f, Colored::BackgroundColor(bg), "m"),
             (None, None) => Ok(()),
         }
     }
@@ -359,7 +359,7 @@ pub struct SetAttribute(pub Attribute);
 
 impl Command for SetAttribute {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}m"), self.0.sgr())
+        write_csi!(f, self.0, "m")
     }
 
     #[cfg(windows)]
@@ -464,6 +464,7 @@ impl<D: Display> PrintStyledContent<D> {
 
         let mut reset_background = false;
         let mut reset_foreground = false;
+        let mut reset_underline = false;
         let mut reset = false;
 
         if let Some(bg) = style.background_color {
@@ -476,7 +477,7 @@ impl<D: Display> PrintStyledContent<D> {
         }
         if let Some(ul) = style.underline_color {
             execute_fmt(f, SetUnderlineColor(ul)).map_err(|_| fmt::Error)?;
-            reset_foreground = true;
+            reset_underline = true;
         }
 
         if !style.attributes.is_empty() {
@@ -498,6 +499,9 @@ impl<D: Display> PrintStyledContent<D> {
             }
             if reset_foreground {
                 execute_fmt(f, SetForegroundColor(Color::Reset)).map_err(|_| fmt::Error)?;
+            }
+            if reset_underline {
+                execute_fmt(f, SetUnderlineColor(Color::Reset)).map_err(|_| fmt::Error)?;
             }
         }
 
@@ -595,6 +599,13 @@ mod tests {
         if crate::ansi_support::supports_ansi() {
             assert_eq!(u16::MAX, available_color_count());
         };
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn underline_color_is_ignored_by_winapi() {
+        assert!(SetUnderlineColor(Color::Red).execute_winapi().is_ok());
+        assert!(SetUnderlineColor(Color::Reset).execute_winapi().is_ok());
     }
 
     #[test]

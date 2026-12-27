@@ -41,6 +41,10 @@ impl InternalEventReader {
         self.source.as_ref().expect("reader source not set").waker()
     }
 
+    /// Polls for an `InternalEvent` that matches the filter within the given duration.
+    ///
+    /// `None` waits until an event is available, and so does a timeout too long for
+    /// [`PollTimeout`].
     pub(crate) fn poll<F>(&mut self, timeout: Option<Duration>, filter: &F) -> io::Result<bool>
     where
         F: Filter,
