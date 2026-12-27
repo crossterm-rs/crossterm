@@ -23,6 +23,16 @@
   outside crossterm can no longer build them with struct literals or destructure them without
   `..`. Use `KeyEvent::new` with `with_kind`/`with_state`, or `MouseEvent::new`. This lets later
   releases add fields such as the base layout key (#1074) and pixel coordinates (#873).
+- Report the control bytes `0x1C` to `0x1F` on Unix as Ctrl+`\`, Ctrl+`]`, Ctrl+`^` and Ctrl+`_`
+  instead of Ctrl+`4` to Ctrl+`7` (#1015). Many terminals send the same bytes for Ctrl+`4` to
+  Ctrl+`7`, and `0x1F` for Ctrl+`/`, so those keys are now reported as the punctuation too, unless
+  the terminal uses the kitty keyboard protocol. Update shortcuts that match the digits, or match
+  both if you also support older crossterm versions.
+- Reject `ansi_(value)` and `rgb_(r,g,b)` color strings with missing, extra or misplaced
+  parentheses when deserializing with serde, such as `ansi_(5` or `5)ansi_(`. These used to be read
+  as valid colors.
+- Mark `ClearType` `#[non_exhaustive]`. Matches on it outside crossterm need a wildcard arm.
+  This lets later releases add variants without another breaking change.
 
 ## Added ⭐
 
@@ -30,18 +40,51 @@
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
+- Add `MouseButton::Back` and `MouseButton::Forward` for the side buttons on a mouse, also called X1
+  and X2 (#1117). They are reported on Unix, in terminals that send them. Before, they were dropped.
+- Add `KeyEvent::ctrl`, `KeyEvent::alt` and `KeyEvent::shift`, which take a character or a
+  `KeyCode`, and implement `From<char>` for `KeyEvent` and `KeyCode`. For example,
+  `key == KeyEvent::ctrl('c')`.
+- Implement `Ord` for `Event` and the types it contains, so they can be used as `BTreeMap` and
+  `BTreeSet` keys (#951).
+- Add `cursor::position_to` to send the cursor position query to a caller-chosen writer on Unix
+  instead of stdout. `cursor::position` writes to stdout as before, and on Windows `position_to`
+  reads the console position and ignores the writer (#1231).
+- Add `ClearType::FromLineStart`, which clears from the start of the line up to and including the
+  cursor cell and leaves the cursor in place (#983).
+- Add `double_underlined`, `undercurled`, `underdotted` and `underdashed` to `Stylize`, such as
+  `"typo".undercurled()` (#904).
+- Add `terminal::SetScrollingRegion` and `terminal::ResetScrollingRegion`, to scroll some rows of the
+  screen and leave the others in place, such as a status line.
 - Report the Kitty keyboard protocol's *base layout key* as `KeyEvent::base_layout_code`, with a
   `KeyEvent::with_base_layout_code` builder, so shortcuts can be matched by physical key
   regardless of the active keyboard layout (#968). Set only when
-  `KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS` is enabled. The field takes no part in
-  `PartialEq`/`Hash`, so comparisons against manually built events keep working.
+  `KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS` is enabled. Equality, ordering and hashing
+  ignore the field, so comparisons such as `key == KeyEvent::ctrl('c')` keep working.
 
 ## Changed ⚙️
 
 - Migrate the crate to the Rust 2024 edition. This does not raise the MSRV beyond Rust 1.85.
+- Speed up color, attribute and cursor commands by writing each control sequence in a single write.
+  Setting two RGB colors used to take 17. This more than doubles the frame rate of an app that
+  changes the color of every cell.
 
 ## Fixed 🐛
 
+- Fix `terminal::size` and `Event::Resize` on Windows reporting `65535` when the console reports
+  a zero or negative dimension, such as a zero-height window (#578, #786). Negative dimensions now
+  report `0`.
+- Fix Shift+F1 to Shift+F12 and Shift+Delete being dropped on Unix in iTerm2 when
+  `KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS` is enabled.
+- Fix `event::poll` failing with `EINVAL` on macOS when given a very long timeout, such as
+  `Duration::MAX`. Timeouts over 100 million seconds (about three years) now wait indefinitely.
+- Fix F15 to F20 being reported as F13 to F17 on Unix when the terminal sends them as `CSI 28 ~` to
+  `CSI 34 ~`, as macOS Terminal does for Shift+F7 to Shift+F12.
+- Reject a `+` in color strings when deserializing with serde, such as `#+f+f+f` or `ansi_(+5)`.
+  These used to be read as valid colors.
+- Parse `ESC ESC` as Alt+Esc on Unix, rather than a plain Esc with the Alt dropped, and
+  `ESC ESC [ A` as Alt+Up. Two quick Esc presses that arrive in one read are now Alt+Esc too.
+  They used to be a single Esc. If your app uses a double Esc, treat Alt+Esc the same way (#1143).
 - Fix color commands emitting a bare `CSI m` when colors are disabled via
   `NO_COLOR`, which reset every attribute instead of doing nothing.
   Affects `SetForegroundColor`, `SetBackgroundColor`, `SetUnderlineColor`,
@@ -57,6 +100,39 @@
 - Fix `Colors::from(Colored::UnderlineColor(_))` setting the background
   color. `Colors` has no underline field, so the color is now dropped
   instead of being applied to the background.
+- Fix keypad 5 being dropped on Unix when Num Lock is off. It is now `KeyCode::KeypadBegin` with
+  `KeyEventState::KEYPAD` (#1169).
+- Fix emoji and other characters outside the Basic Multilingual Plane being dropped
+  on Windows when pasted into Windows Terminal or inserted from the emoji panel (#1072).
+- Fix characters entered as Windows Alt codes being reported as key releases. The console
+  delivers the character on the Alt key release, and it also uses Alt codes for pasted characters
+  that the keyboard layout cannot type, so code that handles only key presses dropped them. They
+  are now key presses.
+- Fix Ctrl+letter key events on Windows with non-Latin keyboard layouts such as Russian or Armenian,
+  which reported the layout's character (Ctrl+Cyrillic `с`) instead of the letter (Ctrl+`c`).
+  Ctrl+letter events now also ignore Caps Lock, as they do on Unix.
+- Report Ctrl+Space on Windows when ConPTY delivers it as a NUL key record with virtual key `0x40`,
+  as it does on some keyboard layouts.
+- Fix Escape being dropped on Windows when it starts a terminal reply or an escape sequence that
+  ConPTY passes through, such as `ESC[13;2u`. It is now reported as `KeyCode::Esc`.
+- Fix modified keys such as Ctrl+Enter and Shift+Enter being dropped on Unix when the terminal sends
+  them in xterm's `modifyOtherKeys` format, as Ghostty does by default and tmux does with
+  `extended-keys always` (#1180).
+- Fix styled content with an underline color but no text attributes not
+  resetting it. `PrintStyledContent` (and therefore `Display` for
+  `StyledContent`) reset the foreground instead of the underline color,
+  so the underline color leaked into the following text.
+- Fix `KeyEvent` ordering disagreeing with its equality. `Char('D')`, `Char('D')` with `SHIFT` and
+  `Char('d')` with `SHIFT` are equal, but `partial_cmp` and `<` ordered them apart (#1159).
+- Fix `supports_keyboard_enhancement` hanging on Unix when the terminal answers the keyboard query but
+  not the device attributes query sent with it (#1133).
+- Fix keypad Enter being dropped on Unix when the terminal is in application keypad mode. It is now
+  `KeyCode::Enter` with `KeyEventState::KEYPAD` (#1141).
+- Fix `SetUnderlineColor` returning an error, and `SetStyle` with an underline color panicking, on
+  legacy Windows consoles without ANSI support. The underline color is now ignored there, like
+  attributes (#831).
+- Fix `execute!` evaluating its writer twice, which panicked with a `RefCell` borrow, such as
+  `execute!(writer.borrow_mut(), ..)`, and deadlocked with a `Mutex` lock (#1028).
 
 # Version 0.29
 
@@ -145,7 +221,7 @@
 # Version 0.26.0
 ## Added ⭐
 
-- Add `SetCursorStyle` to set the cursor apearance and visibility. (#742)
+- Add `SetCursorStyle` to set the cursor appearance and visibility. (#742)
 - Add a function to check if kitty keyboard enhancement protocol is available. (#732)
 - Add filedescriptors poll in order to move away from mio in the future (can be used via `use-dev-tty`). (#735)
 
@@ -172,7 +248,7 @@ We removed the `Copy` from `Event` because the new `Paste` event, which contains
   - Right/left SHIFT, Control, Alt, Super, Hyper, Meta
   - IsoLevel3Shift, IsoLevel5Shift
   - Capslock, scroll lock, numlock
-  - Printscreen, pauze, menue, keyboard begin.
+  - Printscreen, pause, menu, keyboard begin.
 - Create `SetStyle` command to allow setting various styling in one command.
 - Terminal Focus events (see `Event::FocusGained` and `Event::FocusLost`)
 
@@ -781,7 +857,7 @@ These points are related to the features like `Alternatescreen` and managing the
 
     For unix systems we store the handle gotten from `stdout()` for windows systems that are not supporting ANSI escape codes we store WinApi `HANDLE` struct witch will provide access to the current screen.
 
-So to recap this `Context` struct is a wrapper for a type that manges terminal state changes.
+So to recap this `Context` struct is a wrapper for a type that manages terminal state changes.
 When this `Context` goes out of scope all changes made will be undone.
 Also is this `Context` is a wrapper for access to the current console screen.
 

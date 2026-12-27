@@ -43,15 +43,38 @@
 //! ```
 //!
 //! For manual execution control check out [crossterm::queue](../macro.queue.html).
+//!
+//! ## Moving by zero
+//!
+//! `MoveUp`, `MoveDown`, `MoveLeft`, `MoveRight`, `MoveToNextLine` and
+//! `MoveToPreviousLine` pass their count to the terminal unchanged, so the terminal decides what a
+//! count of 0 does. Most terminals treat it as 1: `MoveLeft(0)` sends `CSI 0 D`, which usually
+//! moves the cursor one column left. On legacy Windows consoles without ANSI support, a count of 0
+//! does nothing.
+//!
+//! If a computed count can be 0 and the cursor should then stay where it is, skip the command:
+//!
+//! ```no_run
+//! use std::io;
+//!
+//! use crossterm::{cursor::MoveLeft, queue};
+//!
+//! fn move_left(columns: u16) -> io::Result<()> {
+//!     if columns > 0 {
+//!         queue!(io::stdout(), MoveLeft(columns))?;
+//!     }
+//!     Ok(())
+//! }
+//! ```
 
 use std::fmt;
 
-use crate::{Command, csi, impl_display};
+use crate::{Command, csi, csi::write_csi, impl_display};
 
 pub(crate) mod sys;
 
 #[cfg(feature = "events")]
-pub use sys::position;
+pub use sys::{position, position_to};
 
 /// A command that moves the terminal cursor to the given position (column, row).
 ///
@@ -63,7 +86,7 @@ pub struct MoveTo(pub u16, pub u16);
 
 impl Command for MoveTo {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{};{}H"), self.1 + 1, self.0 + 1)
+        write_csi!(f, self.1 + 1, ";", self.0 + 1, "H")
     }
 
     #[cfg(windows)]
@@ -76,15 +99,16 @@ impl Command for MoveTo {
 /// and moves it to the first column.
 ///
 /// # Notes
-/// * This command is 1 based, meaning `MoveToNextLine(1)` moves to the next line.
-/// * Most terminals default 0 argument to 1.
+/// * `MoveToNextLine(1)` moves to the next line.
+/// * `MoveToNextLine(0)` usually does the same, because most terminals treat 0 as 1. See [Moving by
+///   zero](crate::cursor#moving-by-zero).
 /// * Commands must be executed/queued for execution otherwise they do nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveToNextLine(pub u16);
 
 impl Command for MoveToNextLine {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}E"), self.0)?;
+        write_csi!(f, self.0, "E")?;
         Ok(())
     }
 
@@ -101,15 +125,16 @@ impl Command for MoveToNextLine {
 /// and moves it to the first column.
 ///
 /// # Notes
-/// * This command is 1 based, meaning `MoveToPreviousLine(1)` moves to the previous line.
-/// * Most terminals default 0 argument to 1.
+/// * `MoveToPreviousLine(1)` moves to the previous line.
+/// * `MoveToPreviousLine(0)` usually does the same, because most terminals treat 0 as 1. See
+///   [Moving by zero](crate::cursor#moving-by-zero).
 /// * Commands must be executed/queued for execution otherwise they do nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveToPreviousLine(pub u16);
 
 impl Command for MoveToPreviousLine {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}F"), self.0)?;
+        write_csi!(f, self.0, "F")?;
         Ok(())
     }
 
@@ -132,7 +157,7 @@ pub struct MoveToColumn(pub u16);
 
 impl Command for MoveToColumn {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}G"), self.0 + 1)?;
+        write_csi!(f, self.0 + 1, "G")?;
         Ok(())
     }
 
@@ -152,7 +177,7 @@ pub struct MoveToRow(pub u16);
 
 impl Command for MoveToRow {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}d"), self.0 + 1)?;
+        write_csi!(f, self.0 + 1, "d")?;
         Ok(())
     }
 
@@ -165,15 +190,16 @@ impl Command for MoveToRow {
 /// A command that moves the terminal cursor a given number of rows up.
 ///
 /// # Notes
-/// * This command is 1 based, meaning `MoveUp(1)` moves the cursor up one cell.
-/// * Most terminals default 0 argument to 1.
+/// * `MoveUp(1)` moves the cursor up one cell.
+/// * `MoveUp(0)` usually does the same, because most terminals treat 0 as 1. See [Moving by
+///   zero](crate::cursor#moving-by-zero).
 /// * Commands must be executed/queued for execution otherwise they do nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveUp(pub u16);
 
 impl Command for MoveUp {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}A"), self.0)?;
+        write_csi!(f, self.0, "A")?;
         Ok(())
     }
 
@@ -186,15 +212,16 @@ impl Command for MoveUp {
 /// A command that moves the terminal cursor a given number of columns to the right.
 ///
 /// # Notes
-/// * This command is 1 based, meaning `MoveRight(1)` moves the cursor right one cell.
-/// * Most terminals default 0 argument to 1.
+/// * `MoveRight(1)` moves the cursor right one cell.
+/// * `MoveRight(0)` usually does the same, because most terminals treat 0 as 1. See [Moving by
+///   zero](crate::cursor#moving-by-zero).
 /// * Commands must be executed/queued for execution otherwise they do nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveRight(pub u16);
 
 impl Command for MoveRight {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}C"), self.0)?;
+        write_csi!(f, self.0, "C")?;
         Ok(())
     }
 
@@ -207,15 +234,16 @@ impl Command for MoveRight {
 /// A command that moves the terminal cursor a given number of rows down.
 ///
 /// # Notes
-/// * This command is 1 based, meaning `MoveDown(1)` moves the cursor down one cell.
-/// * Most terminals default 0 argument to 1.
+/// * `MoveDown(1)` moves the cursor down one cell.
+/// * `MoveDown(0)` usually does the same, because most terminals treat 0 as 1. See [Moving by
+///   zero](crate::cursor#moving-by-zero).
 /// * Commands must be executed/queued for execution otherwise they do nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveDown(pub u16);
 
 impl Command for MoveDown {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}B"), self.0)?;
+        write_csi!(f, self.0, "B")?;
         Ok(())
     }
 
@@ -228,15 +256,16 @@ impl Command for MoveDown {
 /// A command that moves the terminal cursor a given number of columns to the left.
 ///
 /// # Notes
-/// * This command is 1 based, meaning `MoveLeft(1)` moves the cursor left one cell.
-/// * Most terminals default 0 argument to 1.
+/// * `MoveLeft(1)` moves the cursor left one cell.
+/// * `MoveLeft(0)` usually does the same, because most terminals treat 0 as 1. See [Moving by
+///   zero](crate::cursor#moving-by-zero).
 /// * Commands must be executed/queued for execution otherwise they do nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveLeft(pub u16);
 
 impl Command for MoveLeft {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("{}D"), self.0)?;
+        write_csi!(f, self.0, "D")?;
         Ok(())
     }
 
@@ -431,11 +460,23 @@ impl_display!(for SetCursorStyle);
 mod tests {
     use std::io::{self, stdout};
 
+    use rstest::rstest;
+
+    use super::*;
     use crate::execute;
 
-    use super::{
-        MoveDown, MoveLeft, MoveRight, MoveTo, MoveUp, RestorePosition, SavePosition, sys::position,
-    };
+    #[rstest]
+    #[case(MoveUp(0), "\x1b[0A")]
+    #[case(MoveDown(0), "\x1b[0B")]
+    #[case(MoveRight(0), "\x1b[0C")]
+    #[case(MoveLeft(0), "\x1b[0D")]
+    #[case(MoveToNextLine(0), "\x1b[0E")]
+    #[case(MoveToPreviousLine(0), "\x1b[0F")]
+    fn relative_move_sends_zero_unchanged(#[case] command: impl Command, #[case] expected: &str) {
+        let mut ansi = String::new();
+        command.write_ansi(&mut ansi).unwrap();
+        assert_eq!(ansi, expected);
+    }
 
     // Test is disabled, because it's failing on Travis
     #[test]

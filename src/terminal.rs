@@ -63,6 +63,43 @@
 //! Raw mode can be enabled/disabled with the [`enable_raw_mode`] and [`disable_raw_mode`]
 //! functions.
 //!
+//! Raw mode stays on after your program exits, so turn it off even when something fails. This
+//! example prints the characters you type until you press Ctrl+C. It runs the main loop in its own
+//! function, so that an error there doesn't skip [`disable_raw_mode`]:
+//!
+#![cfg_attr(feature = "events", doc = "```no_run")]
+#![cfg_attr(not(feature = "events"), doc = "```ignore")]
+//! use std::io::{self, Write};
+//!
+//! use crossterm::{
+//!     event::{KeyCode, KeyEvent, read},
+//!     terminal::{disable_raw_mode, enable_raw_mode},
+//! };
+//!
+//! fn main() -> io::Result<()> {
+//!     enable_raw_mode()?;
+//!     let result = main_loop();
+//!     disable_raw_mode()?;
+//!     result
+//! }
+//!
+//! fn main_loop() -> io::Result<()> {
+//!     let mut stdout = io::stdout();
+//!     loop {
+//!         let Some(key) = read()?.as_key_press_event() else {
+//!             continue;
+//!         };
+//!         if key == KeyEvent::ctrl('c') {
+//!             return Ok(());
+//!         }
+//!         if let KeyCode::Char(c) = key.code {
+//!             write!(stdout, "{c}")?;
+//!             stdout.flush()?;
+//!         }
+//!     }
+//! }
+//! ```
+//!
 //! [`enable_raw_mode`]: crate::terminal::enable_raw_mode
 //! [`disable_raw_mode`]: crate::terminal::disable_raw_mode
 //!
@@ -99,7 +136,7 @@ use winapi::um::wincon::ENABLE_WRAP_AT_EOL_OUTPUT;
 
 #[doc(no_inline)]
 use crate::Command;
-use crate::{csi, impl_display};
+use crate::{csi, csi::write_csi, impl_display};
 
 pub(crate) mod sys;
 
@@ -135,26 +172,35 @@ pub fn disable_raw_mode() -> io::Result<()> {
     sys::disable_raw_mode()
 }
 
-/// Returns the terminal size `(columns, rows)`.
+/// Returns the terminal size in `(columns, rows)`.
 ///
 /// The top left cell is represented `(1, 1)`.
 pub fn size() -> io::Result<(u16, u16)> {
     sys::size()
 }
 
+/// The terminal size in cells and in pixels, returned by [`window_size`].
+///
+/// The terminal reports these values, and any of them can be 0. Many terminals don't report the
+/// size in pixels, and [the Linux manual] documents those fields as unused.
+///
+/// [the Linux manual]: https://man7.org/linux/man-pages/man4/tty_ioctl.4.html
 #[derive(Debug)]
 pub struct WindowSize {
     pub rows: u16,
     pub columns: u16,
+    /// The width in pixels, or 0 if the terminal doesn't report it.
     pub width: u16,
+    /// The height in pixels, or 0 if the terminal doesn't report it.
     pub height: u16,
 }
 
-/// Returns the terminal size `[WindowSize]`.
+/// Returns the terminal size in cells and in pixels.
 ///
-/// The width and height in pixels may not be reliably implemented or default to 0.
-/// For unix, <https://man7.org/linux/man-pages/man4/tty_ioctl.4.html> documents them as "unused".
-/// For windows it is not implemented.
+/// Any of the values can be 0 without this returning an error. See [`WindowSize`].
+///
+/// On Windows, this always returns an [`Unsupported`](io::ErrorKind::Unsupported) error. Use
+/// [`size`] there to get the size in cells.
 pub fn window_size() -> io::Result<WindowSize> {
     sys::window_size()
 }
@@ -373,6 +419,7 @@ impl Command for DisableAlternateScrollMode {
 /// Different ways to clear the terminal buffer.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
+#[non_exhaustive]
 pub enum ClearType {
     /// All cells.
     All,
@@ -386,6 +433,10 @@ pub enum ClearType {
     CurrentLine,
     /// All cells from the cursor position until the new line.
     UntilNewLine,
+    /// All cells from the start of the line up to and including the cursor position.
+    ///
+    /// The cursor does not move.
+    FromLineStart,
 }
 
 /// A command that scrolls the terminal screen a given number of rows up.
@@ -399,7 +450,7 @@ pub struct ScrollUp(pub u16);
 impl Command for ScrollUp {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
         if self.0 != 0 {
-            write!(f, csi!("{}S"), self.0)?;
+            write_csi!(f, self.0, "S")?;
         }
         Ok(())
     }
@@ -421,7 +472,7 @@ pub struct ScrollDown(pub u16);
 impl Command for ScrollDown {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
         if self.0 != 0 {
-            write!(f, csi!("{}T"), self.0)?;
+            write_csi!(f, self.0, "T")?;
         }
         Ok(())
     }
@@ -429,6 +480,88 @@ impl Command for ScrollDown {
     #[cfg(windows)]
     fn execute_winapi(&self) -> io::Result<()> {
         sys::scroll_down(self.0)
+    }
+}
+
+/// A command that limits scrolling to the rows from `first` to `last`, which are 0-based and both
+/// included.
+///
+/// The region applies to [`ScrollUp`], [`ScrollDown`] and new lines printed on its last row. Rows
+/// outside it stay in place, such as a header or a status line. It lasts until it is changed or
+/// reset, even after your program exits, so send [`ResetScrollingRegion`] when you're done.
+///
+/// # Notes
+///
+/// * Commands must be executed/queued for execution otherwise they do nothing.
+/// * This moves the cursor to the top left of the screen.
+/// * Terminals ignore a region of fewer than two rows, and keep the previous one.
+/// * This is not supported on legacy Windows consoles, where it returns an error.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::io;
+///
+/// use crossterm::{
+///     execute,
+///     terminal::{ResetScrollingRegion, ScrollUp, SetScrollingRegion},
+/// };
+///
+/// // Scroll rows 2 to 5 up by one, and leave the rest of the screen alone.
+/// execute!(
+///     io::stdout(),
+///     SetScrollingRegion { first: 2, last: 5 },
+///     ScrollUp(1),
+///     ResetScrollingRegion
+/// )?;
+/// # Ok::<(), io::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetScrollingRegion {
+    pub first: u16,
+    pub last: u16,
+}
+
+impl Command for SetScrollingRegion {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        write!(
+            f,
+            csi!("{};{}r"),
+            self.first.saturating_add(1),
+            self.last.saturating_add(1),
+        )
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "command not supported for winapi",
+        ))
+    }
+}
+
+/// A command that makes the whole screen scroll again, after [`SetScrollingRegion`].
+///
+/// # Notes
+///
+/// * Commands must be executed/queued for execution otherwise they do nothing.
+/// * This moves the cursor to the top left of the screen.
+/// * This is not supported on legacy Windows consoles, where it returns an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResetScrollingRegion;
+
+impl Command for ResetScrollingRegion {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        write!(f, csi!("r"))
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "command not supported for winapi",
+        ))
     }
 }
 
@@ -451,6 +584,7 @@ impl Command for Clear {
             ClearType::FromCursorUp => csi!("1J"),
             ClearType::CurrentLine => csi!("2K"),
             ClearType::UntilNewLine => csi!("K"),
+            ClearType::FromLineStart => csi!("1K"),
         })
     }
 
@@ -470,7 +604,7 @@ pub struct SetSize(pub u16, pub u16);
 
 impl Command for SetSize {
     fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        write!(f, csi!("8;{};{}t"), self.1, self.0)
+        write_csi!(f, "8;", self.1, ";", self.0, "t")
     }
 
     #[cfg(windows)]
@@ -626,6 +760,29 @@ mod tests {
     use crate::execute;
 
     use super::*;
+
+    #[test]
+    fn scrolling_region_is_one_based_in_ansi() {
+        let mut output = String::new();
+
+        SetScrollingRegion { first: 2, last: 5 }
+            .write_ansi(&mut output)
+            .unwrap();
+        ResetScrollingRegion.write_ansi(&mut output).unwrap();
+
+        assert_eq!(output, "\x1B[3;6r\x1B[r");
+    }
+
+    #[test]
+    fn clear_from_line_start_writes_erase_to_line_start() {
+        let mut output = String::new();
+
+        Clear(ClearType::FromLineStart)
+            .write_ansi(&mut output)
+            .unwrap();
+
+        assert_eq!(output, "\x1B[1K");
+    }
 
     // Test is disabled, because it's failing on Travis CI
     #[test]

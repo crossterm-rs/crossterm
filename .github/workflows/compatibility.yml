@@ -31,11 +31,13 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: ${{ matrix.rust }}
 
       # This workflow does not run for pull requests, so compatibility failures stay visible
       # without becoming required merge checks.
       - name: Run compatibility tests
-        run: cargo test --locked --all-targets --all-features -- --test-threads 1
+        run: cargo test --locked --all-targets --all-features
+        env:
+          RUST_TEST_THREADS: 1

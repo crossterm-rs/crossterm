@@ -3,18 +3,18 @@
 //! The `event` module provides the functionality to read keyboard, mouse and terminal resize
 //! events.
 //!
-//! * The [`read`](fn.read.html) function returns an [`Event`](enum.Event.html) immediately
-//! (if available) or blocks until an [`Event`](enum.Event.html) is available.
+//! * The [`read`](fn.read.html) function returns an [`Event`] immediately
+//! (if available) or blocks until an [`Event`] is available.
 //!
-//! * The [`poll`](fn.poll.html) function allows you to check if there is or isn't an
-//!   [`Event`](enum.Event.html) available
+//! * The [`poll`] function allows you to check if there is or isn't an
+//!   [`Event`] available
 //! within the given period of time. In other words - if subsequent call to the
 //! [`read`](fn.read.html) function will block or not.
 //!
 //! It's **not allowed** to call these functions from different threads or combine them with the
 //! [`EventStream`](struct.EventStream.html). You're allowed to either:
 //!
-//! * use the [`read`](fn.read.html) & [`poll`](fn.poll.html) functions on any, but same, thread
+//! * use the [`read`](fn.read.html) & [`poll`] functions on any, but same, thread
 //! * or the [`EventStream`](struct.EventStream.html).
 //!
 //! **Make sure to enable [raw mode](../terminal/index.html#raw-mode) in order for keyboard events
@@ -201,7 +201,19 @@ use std::hash::Hash;
 ///
 /// # Arguments
 ///
-/// * `timeout` - maximum waiting time for event availability
+/// * `timeout` - maximum waiting time for event availability. See [Long
+///   timeouts](#long-timeouts) for durations over three years, such as [`Duration::MAX`].
+///
+/// # Long timeouts
+///
+/// A timeout longer than 100 million seconds (about three years) never expires: `poll` waits until
+/// an event is available. This is because macOS rejects longer timeouts with an "Invalid argument"
+/// error instead of waiting. The exact limit depends on the system call, so crossterm uses the
+/// lowest one, and applies it on every platform so that `poll` behaves the same everywhere.
+///
+/// This makes [`Duration::MAX`] a way to say "no timeout", which is useful when the timeout is
+/// computed and there is sometimes nothing else to wait for. If you never need a timeout, call
+/// [`read()`] without calling `poll` first.
 ///
 /// # Examples
 ///
@@ -231,6 +243,25 @@ use std::hash::Hash;
 ///     poll(Duration::from_millis(100))
 /// }
 /// ```
+///
+/// Wait until a deadline, or until an event is available if there is no deadline:
+///
+/// ```no_run
+/// use std::{
+///     io,
+///     time::{Duration, Instant},
+/// };
+///
+/// use crossterm::event::poll;
+///
+/// fn wait_for_event(deadline: Option<Instant>) -> io::Result<bool> {
+///     let timeout = match deadline {
+///         Some(deadline) => deadline.saturating_duration_since(Instant::now()),
+///         None => Duration::MAX,
+///     };
+///     poll(timeout)
+/// }
+/// ```
 pub fn poll(timeout: Duration) -> std::io::Result<bool> {
     internal::poll(Some(timeout), &EventFilter)
 }
@@ -239,6 +270,10 @@ pub fn poll(timeout: Duration) -> std::io::Result<bool> {
 ///
 /// This function blocks until an [`Event`] is available. Combine it with the
 /// [`poll`] function to get non-blocking reads.
+///
+/// Reading one event leaves any other events already buffered by Crossterm available for
+/// subsequent calls. Crossterm does not impose a fixed event-count limit on its internal
+/// queue. The terminal and operating system may have their own input-buffer limits.
 ///
 /// # Examples
 ///

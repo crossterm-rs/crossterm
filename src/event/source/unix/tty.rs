@@ -226,9 +226,16 @@ impl Default for Parser {
 impl Parser {
     fn advance(&mut self, buffer: &[u8], more: bool) {
         for (idx, byte) in buffer.iter().enumerate() {
-            let more = idx + 1 < buffer.len() || more;
+            let next = buffer.get(idx + 1);
+            let mut more = next.is_some() || more;
 
             self.buffer.push(*byte);
+
+            // After ESC ESC, only `[` or `O` can continue the same key, such as Alt+Up. Any other
+            // byte is the next key.
+            if self.buffer == b"\x1B\x1B" {
+                more = next.map_or(more, |next| matches!(next, b'[' | b'O'));
+            }
 
             match parse_event(&self.buffer, more) {
                 Ok(Some(ie)) => {
