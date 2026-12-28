@@ -208,7 +208,7 @@ pub fn window_size() -> io::Result<WindowSize> {
 /// Returns the terminal size in `(columns, rows)` of the terminal on `fd`.
 ///
 /// Use this instead of [`size`] for a terminal you already have open, such as a pty, or when
-/// `/dev/tty` can't be opened.
+/// `/dev/tty` can't be opened, as in a Capsicum sandbox on FreeBSD.
 ///
 /// # Example
 ///
