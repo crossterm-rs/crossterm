@@ -205,13 +205,10 @@ pub fn window_size() -> io::Result<WindowSize> {
     sys::window_size()
 }
 
-/// Returns the size `(columns, rows)` of the terminal open on `fd`.
+/// Returns the terminal size in `(columns, rows)` of the terminal on `fd`.
 ///
-/// Unlike [`size`], this asks only the given descriptor. It does not open `/dev/tty` or try the
-/// standard streams, so it reports the terminal you already hold, such as a pty you manage or a
-/// terminal opened before a sandbox stopped the process from opening `/dev/tty`.
-///
-/// Returns an error if `fd` is not a terminal.
+/// Use this instead of [`size`] for a terminal you already have open, such as a pty, or when
+/// `/dev/tty` can't be opened.
 ///
 /// # Example
 ///
@@ -227,12 +224,9 @@ pub fn size_of(fd: impl std::os::fd::AsFd) -> io::Result<(u16, u16)> {
     sys::size_of(fd)
 }
 
-/// Returns the [`WindowSize`] of the terminal open on `fd`.
+/// Returns the terminal size in cells and in pixels of the terminal on `fd`.
 ///
-/// Like [`size_of`], this asks only the given descriptor. The width and height in pixels may be
-/// 0, as described for [`window_size`].
-///
-/// Returns an error if `fd` is not a terminal.
+/// See [`size_of`] and [`window_size`].
 #[cfg(unix)]
 pub fn window_size_of(fd: impl std::os::fd::AsFd) -> io::Result<WindowSize> {
     sys::window_size_of(fd)

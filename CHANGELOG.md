@@ -56,9 +56,8 @@
   `"typo".undercurled()` (#904).
 - Add `terminal::SetScrollingRegion` and `terminal::ResetScrollingRegion`, to scroll some rows of the
   screen and leave the others in place, such as a status line.
-- Add `terminal::size_of` and `terminal::window_size_of` on Unix, which report the size of the
-  terminal open on a caller-provided descriptor instead of opening `/dev/tty`. They suit programs
-  that hold several terminals, or that run where `/dev/tty` cannot be opened (#1253).
+- Add `terminal::size_of` and `terminal::window_size_of` on Unix, to get the size of a terminal
+  you already have open, such as a pty, or when `/dev/tty` can't be opened (#1253).
 
 ## Changed ⚙️
 
