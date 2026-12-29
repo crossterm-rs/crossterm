@@ -77,6 +77,9 @@
   `CSI 34 ~`, as macOS Terminal does for Shift+F7 to Shift+F12.
 - Reject a `+` in color strings when deserializing with serde, such as `#+f+f+f` or `ansi_(+5)`.
   These used to be read as valid colors.
+- Stop `EventStream` and `event::poll` from yielding the thread several times when the timeout is zero
+  and another thread is reading events. The worker of `EventStream` reads for as long as there is no
+  input, so almost every `poll_next` could lose its turn on a busy machine.
 - Parse `ESC ESC` as Alt+Esc on Unix, rather than a plain Esc with the Alt dropped, and
   `ESC ESC [ A` as Alt+Up. Two quick Esc presses that arrive in one read are now Alt+Esc too.
   They used to be a single Esc. If your app uses a double Esc, treat Alt+Esc the same way (#1143).

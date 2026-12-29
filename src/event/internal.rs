@@ -19,10 +19,17 @@ pub(crate) fn lock_event_reader() -> MappedMutexGuard<'static, InternalEventRead
 fn try_lock_event_reader_for(
     duration: Duration,
 ) -> Option<MappedMutexGuard<'static, InternalEventReader>> {
-    Some(MutexGuard::map(
-        EVENT_READER.try_lock_for(duration)?,
-        |reader| reader.get_or_insert_with(InternalEventReader::default),
-    ))
+    // A timed attempt yields the thread to the OS several times before it gives up, even
+    // with no time left. The `EventStream` worker holds the reader while it waits for input,
+    // so a caller that asked not to wait would go through that on almost every poll.
+    let reader = if duration.is_zero() {
+        EVENT_READER.try_lock()
+    } else {
+        EVENT_READER.try_lock_for(duration)
+    }?;
+    Some(MutexGuard::map(reader, |reader| {
+        reader.get_or_insert_with(InternalEventReader::default)
+    }))
 }
 
 /// Polls to check if there are any `InternalEvent`s that can be read within the given duration.
@@ -80,4 +87,32 @@ pub(crate) enum InternalEvent {
     /// Attributes and architectural class of the terminal.
     #[cfg(unix)]
     PrimaryDeviceAttributes,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, thread};
+
+    use super::*;
+
+    #[test]
+    fn zero_timeout_gives_up_while_another_thread_holds_the_reader() {
+        let (locked, is_locked) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let holder = thread::spawn(move || {
+            let reader = EVENT_READER.lock();
+            locked.send(()).unwrap();
+            released.recv().unwrap();
+            drop(reader);
+        });
+
+        is_locked.recv().unwrap();
+        assert!(try_lock_event_reader_for(Duration::ZERO).is_none());
+
+        release.send(()).unwrap();
+        // Any other timeout still waits for the reader.
+        assert!(try_lock_event_reader_for(Duration::from_secs(10)).is_some());
+        holder.join().unwrap();
+        assert!(try_lock_event_reader_for(Duration::ZERO).is_some());
+    }
 }
