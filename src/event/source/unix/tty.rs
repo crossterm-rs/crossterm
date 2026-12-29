@@ -11,9 +11,10 @@ use filedescriptor::{POLLIN, poll, pollfd};
 #[cfg(feature = "event-stream")]
 use crate::event::sys::Waker;
 use crate::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers,
     internal::InternalEvent,
     source::EventSource,
-    sys::unix::parse::{OSC_PAYLOAD_MAX, parse_event},
+    sys::unix::parse::{OSC_PAYLOAD_MAX, osc_aborts_on, parse_event},
 };
 use crate::terminal::sys::file_descriptor::{FileDesc, tty_fd};
 
@@ -159,6 +160,9 @@ impl EventSource for UnixInternalEventSource {
                         // Drained: a buffered lone ESC is a keypress now; an
                         // incomplete sequence keeps waiting for its rest.
                         self.parser.flush();
+                        if let Some(event) = self.parser.next() {
+                            return Ok(Some(event));
+                        }
                         break;
                     }
                 }
@@ -184,6 +188,13 @@ impl EventSource for UnixInternalEventSource {
                     "Poll operation was woken up by `Waker::wake`",
                 ));
             }
+        }
+        // The poll timed out or only a non-tty fd fired: the drain is over, so
+        // a buffered lone ESC or bare ESC ] is a keypress now; an incomplete
+        // sequence keeps waiting for its rest.
+        self.parser.flush();
+        if let Some(event) = self.parser.next() {
+            return Ok(Some(event));
         }
         Ok(None)
     }
@@ -264,6 +275,11 @@ impl Parser {
                 Ok(None) => {
                     // Event can't be parsed, because we don't have enough bytes for
                     // the current sequence. Keep the buffer and process next bytes.
+                    // Unless it is a pending OSC that a control byte proves will
+                    // never terminate: user input, so stop waiting.
+                    if osc_aborts_on(&self.buffer) {
+                        self.abort_osc(self.buffer.len() - 1);
+                    }
                 }
                 Err(_) => {
                     // Event can't be parsed (not enough parameters, parameter is not a number,
@@ -298,6 +314,17 @@ impl Parser {
         }
     }
 
+    /// Give up on a pending OSC that cannot terminate: the payload grew a
+    /// control byte, so this was user input, not a terminal answer. Emit the
+    /// control byte as its key and drop the swallowed bytes.
+    fn abort_osc(&mut self, position: usize) {
+        let control = self.buffer[position];
+        if let Ok(Some(event)) = parse_event(std::slice::from_ref(&control), true) {
+            self.internal_events.push_back(event);
+        }
+        self.buffer.clear();
+    }
+
     /// Emit any buffered bytes as a complete event with `more=false`: a lone
     /// ESC becomes a keypress, an incomplete sequence keeps waiting for its
     /// rest. Called when a drain of the tty would block.
@@ -310,7 +337,21 @@ impl Parser {
                 self.internal_events.push_back(ie);
                 self.buffer.clear();
             }
-            Ok(None) => {}
+            Ok(None) => {
+                // A bare ESC ] on a drained read is Alt+]: a terminal without
+                // the kitty protocol sends the chord as ESC plus the key, and
+                // the OSC parser would otherwise wait for a terminator that
+                // never comes. Anything past the ESC ] may still be an
+                // incomplete OSC, so only the bare pair resolves here.
+                if self.buffer == *b"\x1B]" {
+                    self.internal_events
+                        .push_back(InternalEvent::Event(Event::Key(KeyEvent::new(
+                            KeyCode::Char(']'),
+                            KeyModifiers::ALT,
+                        ))));
+                    self.buffer.clear();
+                }
+            }
             Err(_) => self.buffer.clear(),
         }
     }
@@ -346,6 +387,75 @@ mod tests {
                 InternalEvent::Event(Event::Osc("10;rgb:ff/ff/ff".to_owned())),
                 InternalEvent::Event(Event::Key(KeyCode::Char('a').into())),
             ],
+        );
+    }
+
+    #[test]
+    fn osc_starts_only_on_a_digit() {
+        // ESC ] with anything but a digit after it is the Alt+] chord, not
+        // the start of an unterminated OSC payload; the byte after the chord
+        // drops like any byte past an ESC chord.
+        let mut parser = Parser::default();
+        parser.advance(b"\x1B]a", true);
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char(']'),
+                KeyModifiers::ALT,
+            ))))
+        );
+        assert!(parser.next().is_none());
+        // And the parser is not wedged: later keys still parse.
+        parser.advance(b"b", false);
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Key(KeyCode::Char('b').into())))
+        );
+    }
+
+    #[test]
+    fn osc_aborts_on_a_control_byte() {
+        // A clipboard query no terminal answers, then the user presses
+        // Ctrl+C: the control byte proves the sequence is user input, so the
+        // OSC aborts and the interrupt goes through.
+        let mut parser = Parser::default();
+        parser.advance(b"\x1B]5522;?x", true);
+        assert!(parser.next().is_none());
+        parser.advance(b"\x03", false);
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL,
+            ))))
+        );
+        // And the parser is not wedged: later keys still parse.
+        parser.advance(b"y", true);
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Key(KeyCode::Char('y').into())))
+        );
+    }
+
+    #[test]
+    fn flush_resolves_a_bare_osc_start() {
+        let mut parser = Parser::default();
+        parser.advance(b"\x1B]", true);
+        assert!(parser.next().is_none());
+        parser.flush();
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char(']'),
+                KeyModifiers::ALT,
+            ))))
+        );
+        assert!(parser.next().is_none());
+        // And the parser is not wedged: later keys still parse.
+        parser.advance(b"x", false);
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Key(KeyCode::Char('x').into())))
         );
     }
 
@@ -422,7 +532,7 @@ mod tests {
     fn oversized_osc_is_discarded_without_leaking() {
         let mut parser = Parser::default();
         let mut sequence = b"\x1B]".to_vec();
-        sequence.extend(std::iter::repeat_n(b'a', OSC_PAYLOAD_MAX + 16));
+        sequence.extend(std::iter::repeat_n(b'5', OSC_PAYLOAD_MAX + 16));
         sequence.push(b'\x07');
         sequence.push(b'x');
         parser.advance(&sequence, true);

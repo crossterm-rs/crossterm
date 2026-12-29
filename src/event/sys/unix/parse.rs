@@ -83,22 +83,16 @@ pub(crate) fn parse_event(
                         }
                     }
                     b'[' => parse_csi(buffer),
-                    // An OSC sequence carries its number right after the
-                    // introducer, so ESC ] with a digit opens one.
-                    b']' => parse_osc(buffer),
-                    // Anything else, a second ESC included, is that key with Alt held:
+                    // A real OSC carries its number right after the introducer,
+                    // so only a digit opens one. Anything else, a second ESC
+                    // included, is that key with Alt held: ESC ] is Alt+],
                     // ESC ESC is Alt+Esc, and ESC ESC [ A is Alt+Up.
-                    _ => parse_event(&buffer[1..], input_available).map(|event_option| {
-                        event_option.map(|event| {
-                            if let InternalEvent::Event(Event::Key(key_event)) = event {
-                                let mut alt_key_event = key_event;
-                                alt_key_event.modifiers |= KeyModifiers::ALT;
-                                InternalEvent::Event(Event::Key(alt_key_event))
-                            } else {
-                                event
-                            }
-                        })
-                    }),
+                    b']' => match buffer.get(2) {
+                        Some(byte) if byte.is_ascii_digit() => parse_osc(buffer),
+                        None => Ok(None),
+                        _ => parse_event(&buffer[1..], input_available).map(with_alt),
+                    },
+                    _ => parse_event(&buffer[1..], input_available).map(with_alt),
                 }
             }
         }
@@ -263,6 +257,31 @@ pub(crate) fn parse_osc(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
 fn osc_event(payload: &[u8]) -> io::Result<Option<InternalEvent>> {
     let payload = std::str::from_utf8(payload).map_err(|_| could_not_parse_event_error())?;
     Ok(Some(InternalEvent::Event(Event::Osc(payload.to_owned()))))
+}
+
+/// Whether a pending OSC just grew a C0 control byte. A payload before its
+/// BEL or ST terminator only ever carries printable bytes, so a control byte
+/// means the sequence is user input — an Alt+] chord whose next key was a
+/// digit — and it will never terminate. Only the byte just appended is
+/// checked, so a megabyte payload stays linear to feed.
+pub(crate) fn osc_aborts_on(buffer: &[u8]) -> bool {
+    buffer.starts_with(b"\x1B]")
+        && buffer.len() > 3
+        && buffer[2].is_ascii_digit()
+        && matches!(buffer.last(), Some(&byte) if byte < 0x20 && byte != b'\x07' && byte != b'\x1B')
+}
+
+/// Mark a parsed event as the Alt chord its ESC prefix implied.
+fn with_alt(event_option: Option<InternalEvent>) -> Option<InternalEvent> {
+    event_option.map(|event| {
+        if let InternalEvent::Event(Event::Key(key_event)) = event {
+            let mut alt_key_event = key_event;
+            alt_key_event.modifiers |= KeyModifiers::ALT;
+            InternalEvent::Event(Event::Key(alt_key_event))
+        } else {
+            event
+        }
+    })
 }
 
 pub(crate) fn next_parsed<T>(iter: &mut dyn Iterator<Item = &str>) -> io::Result<T>
@@ -1041,7 +1060,7 @@ mod tests {
     #[test]
     fn test_osc_payload_over_max() {
         let mut buffer = b"\x1B]".to_vec();
-        buffer.extend(std::iter::repeat_n(b'a', OSC_PAYLOAD_MAX + 1));
+        buffer.extend(std::iter::repeat_n(b'5', OSC_PAYLOAD_MAX + 1));
         assert!(parse_event(&buffer, false).is_err());
     }
 
