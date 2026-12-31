@@ -1,5 +1,5 @@
 use crossterm::Command;
-use crossterm::style::{PrintStyledContent, Stylize, force_color_output, style};
+use crossterm::style::{Color, PrintStyledContent, Stylize, force_color_output, style};
 
 // Exercise ANSI formatting even when a Windows test runner has no console.
 #[test]
@@ -44,5 +44,50 @@ fn styled_content_default_formatting_matches_command() {
         let mut output = String::new();
         PrintStyledContent(content).write_ansi(&mut output).unwrap();
         assert_eq!(format!("{content}"), output);
+    });
+}
+
+const FG_BLUE: &str = "\x1b[38;5;12m";
+const FG_RESET: &str = "\x1b[39m";
+const BG_GREEN: &str = "\x1b[48;5;10m";
+const BG_RESET: &str = "\x1b[49m";
+const UL_RED: &str = "\x1b[58;5;9m";
+const UL_RESET: &str = "\x1b[59m";
+const UNDERLINED: &str = "\x1b[4m";
+const RESET: &str = "\x1b[0m";
+
+#[test]
+fn styled_content_sets_and_resets_colors() {
+    temp_env::with_var("TERM", Some("xterm"), || {
+        force_color_output(true);
+
+        let foreground = style("text").with(Color::Blue).to_string();
+        assert_eq!(foreground, format!("{FG_BLUE}text{FG_RESET}"));
+
+        let background = style("text").on(Color::Green).to_string();
+        assert_eq!(background, format!("{BG_GREEN}text{BG_RESET}"));
+
+        let underline = style("text").underline(Color::Red).to_string();
+        assert_eq!(underline, format!("{UL_RED}text{UL_RESET}"));
+
+        let all = style("text")
+            .with(Color::Blue)
+            .on(Color::Green)
+            .underline(Color::Red)
+            .to_string();
+        assert_eq!(
+            all,
+            format!("{BG_GREEN}{FG_BLUE}{UL_RED}text{BG_RESET}{FG_RESET}{UL_RESET}")
+        );
+    });
+}
+
+#[test]
+fn styled_content_with_attributes_resets_everything() {
+    temp_env::with_var("TERM", Some("xterm"), || {
+        force_color_output(true);
+
+        let output = style("text").underline(Color::Red).underlined().to_string();
+        assert_eq!(output, format!("{UL_RED}{UNDERLINED}text{RESET}"));
     });
 }

@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
 
       - name: Install stable Rust
-        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: stable
 
@@ -42,6 +42,8 @@ jobs:
       - name: Check tag matches crate version
         env:
           TAG: ${{ github.ref_name }}
+        # GitHub's explicit bash shell adds pipefail, so a cargo failure is not masked by jq.
+        shell: bash
         run: |
           version="$(cargo metadata --locked --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.name == "crossterm") | .version')"

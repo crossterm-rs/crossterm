@@ -34,6 +34,10 @@ impl WinApiPoll {
 }
 
 impl WinApiPoll {
+    /// Waits for console input, or until the timeout expires.
+    ///
+    /// The timeout is truncated to a 32-bit number of milliseconds, so one longer than about 49
+    /// days can return `Ok(None)` early. Callers must check the remaining time and poll again.
     pub fn poll(&mut self, timeout: Option<Duration>) -> std::io::Result<Option<bool>> {
         let dw_millis = if let Some(duration) = timeout {
             duration.as_millis() as u32

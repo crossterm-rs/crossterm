@@ -65,6 +65,15 @@ pub(crate) fn parse_event(
                                 b'F' => {
                                     Ok(Some(InternalEvent::Event(Event::Key(KeyCode::End.into()))))
                                 }
+                                // Keypad Enter in application keypad mode.
+                                b'M' => Ok(Some(InternalEvent::Event(Event::Key(
+                                    KeyEvent::from(KeyCode::Enter)
+                                        .with_state(KeyEventState::KEYPAD),
+                                )))),
+                                b'E' => Ok(Some(InternalEvent::Event(Event::Key(
+                                    KeyEvent::from(KeyCode::KeypadBegin)
+                                        .with_state(KeyEventState::KEYPAD),
+                                )))),
                                 // F1-F4
                                 val @ b'P'..=b'S' => Ok(Some(InternalEvent::Event(Event::Key(
                                     KeyCode::F(1 + val - b'P').into(),
@@ -74,7 +83,8 @@ pub(crate) fn parse_event(
                         }
                     }
                     b'[' => parse_csi(buffer),
-                    b'\x1B' => Ok(Some(InternalEvent::Event(Event::Key(KeyCode::Esc.into())))),
+                    // Anything else, a second ESC included, is that key with Alt held:
+                    // ESC ESC is Alt+Esc, and ESC ESC [ A is Alt+Up.
                     _ => parse_event(&buffer[1..], input_available).map(|event_option| {
                         event_option.map(|event| {
                             if let InternalEvent::Event(Event::Key(key_event)) = event {
@@ -108,7 +118,7 @@ pub(crate) fn parse_event(
             KeyModifiers::CONTROL,
         ))))),
         c @ b'\x1C'..=b'\x1F' => Ok(Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-            KeyCode::Char((c - 0x1C + b'4') as char),
+            KeyCode::Char((c - 0x1C + b'\\') as char),
             KeyModifiers::CONTROL,
         ))))),
         b'\0' => Ok(Some(InternalEvent::Event(Event::Key(KeyEvent::new(
@@ -160,6 +170,9 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         b'B' => Some(Event::Key(KeyCode::Down.into())),
         b'H' => Some(Event::Key(KeyCode::Home.into())),
         b'F' => Some(Event::Key(KeyCode::End.into())),
+        b'E' => Some(Event::Key(
+            KeyEvent::from(KeyCode::KeypadBegin).with_state(KeyEventState::KEYPAD),
+        )),
         b'Z' => Some(Event::Key(KeyEvent::new_with_kind(
             KeyCode::BackTab,
             KeyModifiers::SHIFT,
@@ -264,29 +277,12 @@ fn parse_csi_keyboard_enhancement_flags(buffer: &[u8]) -> io::Result<Option<Inte
     assert!(buffer.starts_with(b"\x1B[?")); // ESC [ ?
     assert!(buffer.ends_with(b"u"));
 
-    if buffer.len() < 5 {
-        return Ok(None);
-    }
+    let s = std::str::from_utf8(&buffer[3..buffer.len() - 1])
+        .map_err(|_| could_not_parse_event_error())?;
+    let bits = next_parsed::<u32>(&mut s.split(';'))?;
 
-    let bits = buffer[3];
-    let mut flags = KeyboardEnhancementFlags::empty();
-
-    if bits & 1 != 0 {
-        flags |= KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
-    }
-    if bits & 2 != 0 {
-        flags |= KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
-    }
-    if bits & 4 != 0 {
-        flags |= KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
-    }
-    if bits & 8 != 0 {
-        flags |= KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
-    }
-    // *Note*: this is not yet supported by crossterm.
-    // if bits & 16 != 0 {
-    //     flags |= KeyboardEnhancementFlags::REPORT_ASSOCIATED_TEXT;
-    // }
+    // Drops flags crossterm doesn't support yet, such as 16 (report associated text).
+    let flags = KeyboardEnhancementFlags::from_bits_truncate(bits as u8);
 
     Ok(Some(InternalEvent::KeyboardEnhancementFlags(flags)))
 }
@@ -381,6 +377,7 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
         b'B' => KeyCode::Down,
         b'C' => KeyCode::Right,
         b'D' => KeyCode::Left,
+        b'E' => KeyCode::KeypadBegin,
         b'F' => KeyCode::End,
         b'H' => KeyCode::Home,
         b'P' => KeyCode::F(1),
@@ -390,7 +387,15 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
         _ => return Err(could_not_parse_event_error()),
     };
 
-    let input_event = Event::Key(KeyEvent::new_with_kind(keycode, modifiers, kind));
+    // The other keys here can be on or off the keypad. The terminal doesn't say which.
+    let state = match keycode {
+        KeyCode::KeypadBegin => KeyEventState::KEYPAD,
+        _ => KeyEventState::NONE,
+    };
+
+    let input_event = Event::Key(KeyEvent::new_with_kind_and_state(
+        keycode, modifiers, kind, state,
+    ));
 
     Ok(Some(InternalEvent::Event(input_event)))
 }
@@ -619,6 +624,11 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
     Ok(Some(InternalEvent::Event(input_event)))
 }
 
+/// First parameter of xterm's modifyOtherKeys form, `CSI 27 ; modifiers ; codepoint ~`.
+///
+/// This is a fixed marker, not a key code. The key is in the third parameter.
+const MODIFY_OTHER_KEYS: u16 = 27;
+
 pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
     assert!(buffer.starts_with(b"\x1B[")); // ESC [
     assert!(buffer.ends_with(b"~"));
@@ -627,8 +637,26 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
         .map_err(|_| could_not_parse_event_error())?;
     let mut split = s.split(';');
 
-    // This CSI sequence can be a list of semicolon-separated numbers.
-    let first = next_parsed::<u8>(&mut split)?;
+    // The first code identifies the key. A terminal can add alternate codes after it, separated by
+    // colons: with "report alternate keys" on, iTerm2 sends `CSI 11:0;2~` for Shift+F1.
+    let mut key_codes = split
+        .next()
+        .ok_or_else(could_not_parse_event_error)?
+        .split(':');
+    let first = next_parsed::<u16>(&mut key_codes)?;
+
+    // This carries the same key as the `CSI codepoint ; modifiers u` form, so it is parsed as that
+    // form.
+    if first == MODIFY_OTHER_KEYS {
+        let modifier_mask = next_parsed::<u8>(&mut split)?;
+        let codepoint = next_parsed::<u32>(&mut split)?;
+        if split.next().is_some() {
+            return Err(could_not_parse_event_error());
+        }
+        return parse_csi_u_encoded_key_code(
+            format!("\x1B[{codepoint};{modifier_mask}u").as_bytes(),
+        );
+    }
 
     let (modifiers, kind, state) =
         if let Ok((modifier_mask, kind_code)) = modifier_and_kind_parsed(&mut split) {
@@ -641,6 +669,14 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
             (KeyModifiers::NONE, KeyEventKind::Press, KeyEventState::NONE)
         };
 
+    // The kitty keyboard protocol allows `CSI 57427 ~` as well as `CSI E` for keypad Begin.
+    if first == 57427 {
+        let key_event = KeyEvent::new_with_kind(KeyCode::KeypadBegin, modifiers, kind)
+            .with_state(state | KeyEventState::KEYPAD);
+        return Ok(Some(InternalEvent::Event(Event::Key(key_event))));
+    }
+
+    let first = u8::try_from(first).map_err(|_| could_not_parse_event_error())?;
     let keycode = match first {
         1 | 7 => KeyCode::Home,
         2 => KeyCode::Insert,
@@ -648,11 +684,13 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
         4 | 8 => KeyCode::End,
         5 => KeyCode::PageUp,
         6 => KeyCode::PageDown,
+        // The numbers for F1 to F20 skip 16, 22, 27 and 30.
+        // https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-VT220-Style-Function-Keys
         v @ 11..=15 => KeyCode::F(v - 10),
         v @ 17..=21 => KeyCode::F(v - 11),
         v @ 23..=26 => KeyCode::F(v - 12),
-        v @ 28..=29 => KeyCode::F(v - 15),
-        v @ 31..=34 => KeyCode::F(v - 17),
+        v @ 28..=29 => KeyCode::F(v - 13),
+        v @ 31..=34 => KeyCode::F(v - 14),
         _ => return Err(could_not_parse_event_error()),
     };
 
@@ -726,6 +764,17 @@ pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEv
     assert!(buffer.starts_with(b"\x1B[<")); // ESC [ <
 
     if !buffer.ends_with(b"m") && !buffer.ends_with(b"M") {
+        // Any other final byte (0x40..=0x7E) ends the sequence too. Keep waiting after one and
+        // the reader swallows later input, as with unrecognised CSI ? sequences (#1104).
+        //
+        // These final bytes don't end it, because the rest would be read as typed text:
+        // - `N` and `a`: VS Code can send `ESC [ < 0 ; NaN ; NaN m` when a click opens a link
+        //   (https://github.com/microsoft/vscode/issues/328696).
+        // - `[`: a report that was cut short, followed by another escape sequence.
+        let last_byte = buffer[buffer.len() - 1];
+        if matches!(last_byte, 0x40..=0x7E) && !matches!(last_byte, b'N' | b'a' | b'[') {
+            return Err(could_not_parse_event_error());
+        }
         return Ok(None);
     }
 
@@ -786,9 +835,13 @@ fn parse_cb(cb: u8) -> io::Result<(MouseEventKind, KeyModifiers)> {
         (0, false) => MouseEventKind::Down(MouseButton::Left),
         (1, false) => MouseEventKind::Down(MouseButton::Middle),
         (2, false) => MouseEventKind::Down(MouseButton::Right),
+        (8, false) => MouseEventKind::Down(MouseButton::Back),
+        (9, false) => MouseEventKind::Down(MouseButton::Forward),
         (0, true) => MouseEventKind::Drag(MouseButton::Left),
         (1, true) => MouseEventKind::Drag(MouseButton::Middle),
         (2, true) => MouseEventKind::Drag(MouseButton::Right),
+        (8, true) => MouseEventKind::Drag(MouseButton::Back),
+        (9, true) => MouseEventKind::Drag(MouseButton::Forward),
         (3, false) => MouseEventKind::Up(MouseButton::Left),
         (3, true) | (4, true) | (5, true) => MouseEventKind::Moved,
         (4, false) => MouseEventKind::ScrollUp,
@@ -868,6 +921,8 @@ pub(crate) fn parse_utf8_char(buffer: &[u8]) -> io::Result<Option<char>> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use crate::event::{KeyEventState, KeyModifiers, MouseButton, MouseEvent};
 
     use super::*;
@@ -889,10 +944,7 @@ mod tests {
     fn test_alt_key() {
         assert_eq!(
             parse_event(b"\x1Bc", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('c'),
-                KeyModifiers::ALT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::alt('c')))),
         );
     }
 
@@ -918,6 +970,18 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case(b"\x1C", '\\')]
+    #[case(b"\x1D", ']')]
+    #[case(b"\x1E", '^')]
+    #[case(b"\x1F", '_')]
+    fn test_ctrl_special_chars(#[case] sequence: &[u8], #[case] expected: char) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::ctrl(expected)))),
+        );
+    }
+
     #[test]
     fn test_parse_event_subsequent_calls() {
         // The main purpose of this test is to check if we're passing
@@ -938,9 +1002,8 @@ mod tests {
         // parse_csi_modifier_key_code
         assert_eq!(
             parse_event(b"\x1B[2D", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Left,
-                KeyModifiers::SHIFT
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::Left
             ))))
         );
 
@@ -995,10 +1058,7 @@ mod tests {
         // parse_utf8_char
         assert_eq!(
             parse_event("Ž".as_bytes(), false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('Ž'),
-                KeyModifiers::SHIFT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift('Ž')))),
         );
     }
 
@@ -1008,6 +1068,30 @@ mod tests {
             parse_event(b"\t", false).unwrap(),
             Some(InternalEvent::Event(Event::Key(KeyCode::Tab.into()))),
         );
+    }
+
+    #[test]
+    fn test_parse_ss3_keypad_enter() {
+        assert_eq!(
+            parse_event(b"\x1BOM", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::from(KeyCode::Enter).with_state(KeyEventState::KEYPAD)
+            ))),
+        );
+    }
+
+    #[test]
+    fn test_parse_event_alt_esc() {
+        let alt = |code: KeyCode| {
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                code,
+                KeyModifiers::ALT,
+            ))))
+        };
+        assert_eq!(parse_event(b"\x1B\x1B", false).unwrap(), alt(KeyCode::Esc));
+        // More input may complete a longer sequence, as after a lone ESC.
+        assert_eq!(parse_event(b"\x1B\x1B", true).unwrap(), None);
+        assert_eq!(parse_event(b"\x1B\x1B[A", false).unwrap(), alt(KeyCode::Up));
     }
 
     #[test]
@@ -1030,9 +1114,8 @@ mod tests {
     fn test_parse_csi_modifier_key_code() {
         assert_eq!(
             parse_csi_modifier_key_code(b"\x1B[2D").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Left,
-                KeyModifiers::SHIFT
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::Left
             )))),
         );
     }
@@ -1045,14 +1128,147 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case(b"\x1B[11~", 1)]
+    #[case(b"\x1B[12~", 2)]
+    #[case(b"\x1B[13~", 3)]
+    #[case(b"\x1B[14~", 4)]
+    #[case(b"\x1B[15~", 5)]
+    #[case(b"\x1B[17~", 6)]
+    #[case(b"\x1B[18~", 7)]
+    #[case(b"\x1B[19~", 8)]
+    #[case(b"\x1B[20~", 9)]
+    #[case(b"\x1B[21~", 10)]
+    #[case(b"\x1B[23~", 11)]
+    #[case(b"\x1B[24~", 12)]
+    #[case(b"\x1B[25~", 13)]
+    #[case(b"\x1B[26~", 14)]
+    #[case(b"\x1B[28~", 15)]
+    #[case(b"\x1B[29~", 16)]
+    #[case(b"\x1B[31~", 17)]
+    #[case(b"\x1B[32~", 18)]
+    #[case(b"\x1B[33~", 19)]
+    #[case(b"\x1B[34~", 20)]
+    fn test_parse_csi_function_keys(#[case] sequence: &[u8], #[case] number: u8) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyCode::F(number).into()))),
+        );
+    }
+
+    #[rstest]
+    #[case(1, KeyModifiers::NONE)]
+    #[case(2, KeyModifiers::SHIFT)]
+    #[case(3, KeyModifiers::ALT)]
+    #[case(4, KeyModifiers::SHIFT | KeyModifiers::ALT)]
+    #[case(5, KeyModifiers::CONTROL)]
+    #[case(6, KeyModifiers::SHIFT | KeyModifiers::CONTROL)]
+    #[case(7, KeyModifiers::ALT | KeyModifiers::CONTROL)]
+    #[case(8, KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL)]
+    fn test_parse_csi_function_key_modifiers_and_kind(
+        #[case] mask: u8,
+        #[case] modifiers: KeyModifiers,
+        #[values(
+            ("", KeyEventKind::Press),
+            (":1", KeyEventKind::Press),
+            (":2", KeyEventKind::Repeat),
+            (":3", KeyEventKind::Release)
+        )]
+        (suffix, kind): (&str, KeyEventKind),
+    ) {
+        assert_eq!(
+            parse_event(format!("\x1B[28;{mask}{suffix}~").as_bytes(), false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new_with_kind(
+                KeyCode::F(15),
+                modifiers,
+                kind,
+            )))),
+        );
+    }
+
+    #[rstest]
+    #[case(3, KeyCode::Delete)]
+    #[case(11, KeyCode::F(1))]
+    #[case(12, KeyCode::F(2))]
+    #[case(13, KeyCode::F(3))]
+    #[case(14, KeyCode::F(4))]
+    #[case(15, KeyCode::F(5))]
+    #[case(17, KeyCode::F(6))]
+    #[case(18, KeyCode::F(7))]
+    #[case(19, KeyCode::F(8))]
+    #[case(20, KeyCode::F(9))]
+    #[case(21, KeyCode::F(10))]
+    #[case(23, KeyCode::F(11))]
+    #[case(24, KeyCode::F(12))]
+    fn test_parse_csi_special_key_code_with_alternate_codes(
+        #[case] number: u8,
+        #[case] code: KeyCode,
+        #[values(":0", ":0:0")] alternates: &str,
+    ) {
+        assert_eq!(
+            parse_event(format!("\x1B[{number}{alternates};2~").as_bytes(), false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                code,
+                KeyModifiers::SHIFT,
+            )))),
+        );
+    }
+
+    #[rstest]
+    #[case(b"\x1B[11:0;2:1~", KeyEventKind::Press)]
+    #[case(b"\x1B[11:0;2:2~", KeyEventKind::Repeat)]
+    #[case(b"\x1B[11:0;2:3~", KeyEventKind::Release)]
+    fn test_parse_csi_special_key_code_with_alternate_codes_and_types(
+        #[case] sequence: &[u8],
+        #[case] kind: KeyEventKind,
+    ) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new_with_kind(
+                KeyCode::F(1),
+                KeyModifiers::SHIFT,
+                kind,
+            )))),
+        );
+    }
+
     #[test]
     fn test_parse_csi_special_key_code_multiple_values_not_supported() {
         assert_eq!(
             parse_csi_special_key_code(b"\x1B[3;2~").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Delete,
-                KeyModifiers::SHIFT
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::Delete
             )))),
+        );
+    }
+
+    #[rstest]
+    #[case(b"\x1B[E")]
+    #[case(b"\x1B[1E")]
+    #[case(b"\x1BOE")]
+    #[case(b"\x1B[57427~")]
+    #[case(b"\x1B[57427u")]
+    fn test_parse_keypad_begin(#[case] sequence: &[u8]) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::from(KeyCode::KeypadBegin).with_state(KeyEventState::KEYPAD)
+            ))),
+        );
+    }
+
+    #[rstest]
+    #[case(b"\x1B[1;5:3E")]
+    #[case(b"\x1B[57427;5:3~")]
+    #[case(b"\x1B[57427;5:3u")]
+    fn test_parse_keypad_begin_modifiers_and_kind(#[case] sequence: &[u8]) {
+        assert_eq!(
+            parse_event(sequence, false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::new(KeyCode::KeypadBegin, KeyModifiers::CONTROL)
+                    .with_kind(KeyEventKind::Release)
+                    .with_state(KeyEventState::KEYPAD)
+            ))),
         );
     }
 
@@ -1232,48 +1448,43 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_utf8() {
-        // https://www.php.net/manual/en/reference.pcre.pattern.modifiers.php#54805
-
-        // 'Valid ASCII' => "a",
-        assert_eq!(parse_utf8_char(b"a").unwrap(), Some('a'),);
-
-        // 'Valid 2 Octet Sequence' => "\xc3\xb1",
-        assert_eq!(parse_utf8_char(&[0xC3, 0xB1]).unwrap(), Some('ñ'),);
-
-        // 'Invalid 2 Octet Sequence' => "\xc3\x28",
-        assert!(parse_utf8_char(&[0xC3, 0x28]).is_err());
-
-        // 'Invalid Sequence Identifier' => "\xa0\xa1",
-        assert!(parse_utf8_char(&[0xA0, 0xA1]).is_err());
-
-        // 'Valid 3 Octet Sequence' => "\xe2\x82\xa1",
+    // Buttons 8 and 9 are sent as 128 and 129, and dragging adds 32.
+    #[rstest]
+    #[case::back_down(b"\x1B[<128;20;10M", MouseEventKind::Down(MouseButton::Back))]
+    #[case::back_drag(b"\x1B[<160;20;10M", MouseEventKind::Drag(MouseButton::Back))]
+    #[case::back_up(b"\x1B[<128;20;10m", MouseEventKind::Up(MouseButton::Back))]
+    #[case::forward_down(b"\x1B[<129;20;10M", MouseEventKind::Down(MouseButton::Forward))]
+    #[case::forward_drag(b"\x1B[<161;20;10M", MouseEventKind::Drag(MouseButton::Forward))]
+    #[case::forward_up(b"\x1B[<129;20;10m", MouseEventKind::Up(MouseButton::Forward))]
+    fn test_parse_csi_sgr_mouse_side_buttons(#[case] bytes: &[u8], #[case] kind: MouseEventKind) {
+        let expected = MouseEvent::new(kind, 19, 9, KeyModifiers::NONE);
         assert_eq!(
-            parse_utf8_char(&[0xE2, 0x81, 0xA1]).unwrap(),
-            Some('\u{2061}'),
+            parse_csi_sgr_mouse(bytes).unwrap(),
+            Some(InternalEvent::Event(Event::Mouse(expected)))
         );
+    }
 
-        // 'Invalid 3 Octet Sequence (in 2nd Octet)' => "\xe2\x28\xa1",
-        assert!(parse_utf8_char(&[0xE2, 0x28, 0xA1]).is_err());
+    // https://www.php.net/manual/en/reference.pcre.pattern.modifiers.php#54805
+    #[rstest]
+    #[case::ascii(b"a", 'a')]
+    #[case::two_octets(&[0xC3, 0xB1], 'ñ')]
+    #[case::three_octets(&[0xE2, 0x81, 0xA1], '\u{2061}')]
+    #[case::four_octets(&[0xF0, 0x90, 0x8C, 0xBC], '𐌼')]
+    fn test_utf8(#[case] bytes: &[u8], #[case] expected: char) {
+        assert_eq!(parse_utf8_char(bytes).unwrap(), Some(expected));
+    }
 
-        // 'Invalid 3 Octet Sequence (in 3rd Octet)' => "\xe2\x82\x28",
-        assert!(parse_utf8_char(&[0xE2, 0x82, 0x28]).is_err());
-
-        // 'Valid 4 Octet Sequence' => "\xf0\x90\x8c\xbc",
-        assert_eq!(
-            parse_utf8_char(&[0xF0, 0x90, 0x8C, 0xBC]).unwrap(),
-            Some('𐌼'),
-        );
-
-        // 'Invalid 4 Octet Sequence (in 2nd Octet)' => "\xf0\x28\x8c\xbc",
-        assert!(parse_utf8_char(&[0xF0, 0x28, 0x8C, 0xBC]).is_err());
-
-        // 'Invalid 4 Octet Sequence (in 3rd Octet)' => "\xf0\x90\x28\xbc",
-        assert!(parse_utf8_char(&[0xF0, 0x90, 0x28, 0xBC]).is_err());
-
-        // 'Invalid 4 Octet Sequence (in 4th Octet)' => "\xf0\x28\x8c\x28",
-        assert!(parse_utf8_char(&[0xF0, 0x28, 0x8C, 0x28]).is_err());
+    #[rstest]
+    #[case::bad_second_of_two(&[0xC3, 0x28])]
+    #[case::bad_first_octet(&[0xA0, 0xA1])]
+    #[case::bad_second_of_three(&[0xE2, 0x28, 0xA1])]
+    #[case::bad_third_of_three(&[0xE2, 0x82, 0x28])]
+    #[case::bad_second_of_four(&[0xF0, 0x28, 0x8C, 0xBC])]
+    #[case::bad_third_of_four(&[0xF0, 0x90, 0x28, 0xBC])]
+    #[case::bad_second_and_fourth_of_four(&[0xF0, 0x28, 0x8C, 0x28])]
+    #[case::bad_fourth_of_four(&[0xF0, 0x90, 0x8C, 0x28])]
+    fn test_invalid_utf8(#[case] bytes: &[u8]) {
+        assert!(parse_utf8_char(bytes).is_err());
     }
 
     #[test]
@@ -1291,10 +1502,7 @@ mod tests {
     fn test_parse_char_event_uppercase() {
         assert_eq!(
             parse_event(b"C", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('C'),
-                KeyModifiers::SHIFT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift('C')))),
         );
     }
 
@@ -1309,10 +1517,7 @@ mod tests {
         );
         assert_eq!(
             parse_csi_u_encoded_key_code(b"\x1B[97;2u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('A'),
-                KeyModifiers::SHIFT
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift('A')))),
         );
         assert_eq!(
             parse_csi_u_encoded_key_code(b"\x1B[97;7u").unwrap(),
@@ -1323,48 +1528,30 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_parse_basic_csi_u_encoded_key_code_special_keys() {
+    #[rstest]
+    #[case(b"\x1B[13u", KeyCode::Enter, KeyModifiers::empty())]
+    #[case(b"\x1B[27u", KeyCode::Esc, KeyModifiers::empty())]
+    #[case(b"\x1B[57358u", KeyCode::CapsLock, KeyModifiers::empty())]
+    #[case(b"\x1B[57376u", KeyCode::F(13), KeyModifiers::empty())]
+    #[case(
+        b"\x1B[57428u",
+        KeyCode::Media(MediaKeyCode::Play),
+        KeyModifiers::empty()
+    )]
+    #[case(
+        b"\x1B[57441u",
+        KeyCode::Modifier(ModifierKeyCode::LeftShift),
+        KeyModifiers::SHIFT
+    )]
+    fn test_parse_basic_csi_u_encoded_key_code_special_keys(
+        #[case] sequence: &[u8],
+        #[case] code: KeyCode,
+        #[case] modifiers: KeyModifiers,
+    ) {
         assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[13u").unwrap(),
+            parse_csi_u_encoded_key_code(sequence).unwrap(),
             Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Enter,
-                KeyModifiers::empty()
-            )))),
-        );
-        assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[27u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Esc,
-                KeyModifiers::empty()
-            )))),
-        );
-        assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[57358u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::CapsLock,
-                KeyModifiers::empty()
-            )))),
-        );
-        assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[57376u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::F(13),
-                KeyModifiers::empty()
-            )))),
-        );
-        assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[57428u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Media(MediaKeyCode::Play),
-                KeyModifiers::empty()
-            )))),
-        );
-        assert_eq!(
-            parse_csi_u_encoded_key_code(b"\x1B[57441u").unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Modifier(ModifierKeyCode::LeftShift),
-                KeyModifiers::SHIFT,
+                code, modifiers
             )))),
         );
     }
@@ -1536,18 +1723,12 @@ mod tests {
         assert_eq!(
             // A-S-9 is equivalent to A-(
             parse_event(b"\x1B[57:40;4u", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('('),
-                KeyModifiers::ALT,
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::alt('(')))),
         );
         assert_eq!(
             // A-S-minus is equivalent to A-_
             parse_event(b"\x1B[45:95;4u", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('_'),
-                KeyModifiers::ALT,
-            )))),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::alt('_')))),
         );
     }
 
@@ -1592,6 +1773,36 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_csi_modify_other_keys() {
+        // xterm modifyOtherKeys: CSI 27 ; modifiers ; codepoint ~
+        assert_eq!(
+            parse_event(b"\x1B[27;5;13~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::ctrl(
+                KeyCode::Enter
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;5;127~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::ctrl(
+                KeyCode::Backspace
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;2;9~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::shift(
+                KeyCode::BackTab
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;6;65~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char('A'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            )))),
+        );
+    }
+
+    #[test]
     fn test_unrecognised_csi_private_mode_is_error_not_incomplete() {
         // DECRPM reply CSI ? 2026 ; 2 $ y — final byte ends the sequence.
         // Returning Ok(None) wedges the reader and swallows later input (#1104).
@@ -1606,5 +1817,80 @@ mod tests {
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
+    }
+
+    #[rstest]
+    #[case("0", KeyboardEnhancementFlags::empty())]
+    #[case("8", KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)]
+    #[case("15", KeyboardEnhancementFlags::all())]
+    #[case::ignores_unsupported_16("24", KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)]
+    #[case::ignores_future_flags("257", KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)]
+    #[case::ignores_extra_parameters(
+        "8;1",
+        KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+    )]
+    fn test_parse_csi_keyboard_enhancement_flags(
+        #[case] reply: &str,
+        #[case] expected: KeyboardEnhancementFlags,
+    ) {
+        assert_eq!(
+            parse_event(format!("\x1B[?{reply}u").as_bytes(), false).unwrap(),
+            Some(InternalEvent::KeyboardEnhancementFlags(expected)),
+        );
+    }
+
+    #[rstest]
+    #[case::missing("")]
+    #[case::not_a_number("x")]
+    fn test_parse_csi_keyboard_enhancement_flags_rejects_malformed_reply(#[case] reply: &str) {
+        // The `u` ends the sequence, so waiting for more bytes would swallow the following input.
+        assert!(parse_event(format!("\x1B[?{reply}u").as_bytes(), false).is_err());
+    }
+
+    #[test]
+    fn test_unrecognised_csi_sgr_mouse_final_byte_is_error_not_incomplete() {
+        // SGR mouse sequences end in M or m. Any other final byte
+        // (0x40..=0x7E) still ends the sequence, so returning Ok(None)
+        // wedges the reader and swallows later input, as in #1104.
+        let r = parse_event(b"\x1B[<0;10;20X", false);
+        assert!(
+            r.is_err(),
+            "finished unrecognised CSI < sequence must be Err, got {r:?}"
+        );
+        let r = parse_event(b"\x1B[<0;10;20~", false);
+        assert!(
+            r.is_err(),
+            "finished unrecognised CSI < sequence must be Err, got {r:?}"
+        );
+        // A prefix without a final byte is genuinely incomplete and
+        // must keep waiting for more bytes.
+        let r = parse_event(b"\x1B[<0;10;20", false);
+        assert!(
+            matches!(r, Ok(None)),
+            "incomplete CSI < sequence must be Ok(None), got {r:?}"
+        );
+        let r = parse_event(b"\x1B[<", false);
+        assert!(
+            matches!(r, Ok(None)),
+            "incomplete CSI < sequence must be Ok(None), got {r:?}"
+        );
+    }
+
+    #[test]
+    fn test_csi_sgr_mouse_nan_coordinates_are_one_sequence() {
+        let incomplete = parse_event(b"\x1B[<0;N", true);
+        assert!(matches!(incomplete, Ok(None)), "got {incomplete:?}");
+        let incomplete = parse_event(b"\x1B[<0;NaN;Na", true);
+        assert!(matches!(incomplete, Ok(None)), "got {incomplete:?}");
+        let finished = parse_event(b"\x1B[<0;NaN;NaNm", false);
+        assert!(finished.is_err(), "got {finished:?}");
+    }
+
+    #[test]
+    fn test_csi_sgr_mouse_cut_short_by_another_sequence_is_dropped_with_it() {
+        let incomplete = parse_event(b"\x1B[<0;10\x1B[", true);
+        assert!(matches!(incomplete, Ok(None)), "got {incomplete:?}");
+        let finished = parse_event(b"\x1B[<0;10\x1B[<0;5;5M", false);
+        assert!(finished.is_err(), "got {finished:?}");
     }
 }

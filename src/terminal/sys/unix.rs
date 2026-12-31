@@ -126,7 +126,7 @@ fn query_keyboard_enhancement_flags_nonraw() -> io::Result<Option<KeyboardEnhanc
 #[cfg(feature = "events")]
 fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhancementFlags>> {
     use crate::event::{
-        filter::{KeyboardEnhancementFlagsFilter, PrimaryDeviceAttributesFilter},
+        filter::KeyboardEnhancementFlagsFilter,
         internal::{self, InternalEvent},
     };
     use std::io::Write;
@@ -164,8 +164,8 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
             Ok(true) => {
                 match internal::read(&KeyboardEnhancementFlagsFilter) {
                     Ok(InternalEvent::KeyboardEnhancementFlags(current_flags)) => {
-                        // Flush the PrimaryDeviceAttributes out of the event queue.
-                        internal::read(&PrimaryDeviceAttributesFilter).ok();
+                        // Flush DA1 if the terminal sent it. Do not block forever when it did not.
+                        flush_primary_device_attributes(Duration::from_millis(2000));
                         return Ok(Some(current_flags));
                     }
                     _ => return Ok(None),
@@ -181,8 +181,21 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
     }
 }
 
+/// Drain a Primary Device Attributes reply if it is already queued or arrives soon.
+///
+/// `internal::read` waits indefinitely, so a terminal that answers `CSI ? u` but never
+/// answers `CSI c` would hang here. Bound the wait to the same timeout as the flags probe.
+#[cfg(feature = "events")]
+fn flush_primary_device_attributes(timeout: std::time::Duration) {
+    use crate::event::{filter::PrimaryDeviceAttributesFilter, internal};
+
+    if let Ok(true) = internal::poll(Some(timeout), &PrimaryDeviceAttributesFilter) {
+        let _ = internal::read(&PrimaryDeviceAttributesFilter);
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         ffi::OsStr,
         fs::File,
@@ -399,9 +412,65 @@ mod tests {
         println!("terminal size checked");
     }
 
+    /// Verify that the keyboard enhancement query returns when the terminal answers `CSI ? u` but
+    /// never answers `CSI c`. The child has no /dev/tty, so it writes the query to stdout.
+    #[test]
+    #[cfg(feature = "events")]
+    fn keyboard_enhancement_query_returns_without_da1() {
+        use std::io::{Read, Write};
+
+        let (pty, terminal) = terminal_with_size();
+        let test_name = "terminal::sys::unix::tests::check_keyboard_enhancement_query_without_da1";
+        let mut child = child_test(test_name);
+        child
+            .arg("--nocapture")
+            .stdin(Stdio::from(terminal))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        detach_controlling_terminal(&mut child);
+        let mut child = child.spawn().unwrap();
+
+        let mut stdout = child.stdout.take().unwrap();
+        let mut output = Vec::new();
+        while !output.ends_with(b"\x1B[?u\x1B[c") {
+            let mut byte = [0];
+            stdout.read_exact(&mut byte).unwrap();
+            output.push(byte[0]);
+        }
+        File::from(pty.try_clone().unwrap())
+            .write_all(b"\x1B[?0u")
+            .unwrap();
+        stdout.read_to_end(&mut output).unwrap();
+        let status = child.wait().unwrap();
+        drop(pty);
+
+        let diagnostics = String::from_utf8_lossy(&output);
+        assert_eq!(status.code(), Some(0), "{diagnostics}");
+        let child_ran = diagnostics.contains("keyboard enhancement query checked");
+        assert!(child_ran, "missing completion marker:\n{diagnostics}");
+    }
+
+    /// Run the query on a thread, so that a query that never returns fails the test instead of
+    /// hanging it. Runs only in the isolated child.
+    #[test]
+    #[cfg(feature = "events")]
+    #[ignore = "launched by keyboard_enhancement_query_returns_without_da1 with a private terminal"]
+    fn check_keyboard_enhancement_query_without_da1() {
+        assert_no_controlling_terminal();
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(crate::terminal::supports_keyboard_enhancement()));
+        let supported = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the query must not wait for DA1 forever");
+        assert!(supported.unwrap());
+
+        println!("keyboard enhancement query checked");
+    }
+
     // Launch only the named assertion test in this same binary. It is ignored during normal runs
     // because its parent must configure the child descriptors and session.
-    fn child_test(test_name: &str) -> Command {
+    pub(crate) fn child_test(test_name: &str) -> Command {
         let executable = std::env::current_exe().unwrap();
         let mut child = Command::new(executable);
         child.args(["--ignored", "--exact", test_name]);
@@ -411,7 +480,7 @@ mod tests {
     // Verify that setsid detached the child from any controlling terminal. Otherwise /dev/tty could
     // satisfy the size query and hide a broken standard-descriptor fallback. A failure here
     // indicates subprocess setup failure, before testing size lookup.
-    fn assert_no_controlling_terminal() {
+    pub(crate) fn assert_no_controlling_terminal() {
         let tty = File::open("/dev/tty");
         assert!(tty.is_err(), "setsid must detach the controlling terminal");
     }
@@ -419,7 +488,7 @@ mod tests {
     // Configure a pre-exec hook that starts the child in a new session without a controlling
     // terminal. The parent session stays unchanged. The /dev/tty test explicitly acquires its
     // private terminal in the child after exec.
-    fn detach_controlling_terminal(child: &mut Command) {
+    pub(crate) fn detach_controlling_terminal(child: &mut Command) {
         // SAFETY: The pre_exec hook only calls async-signal-safe setsid.
         unsafe {
             child.pre_exec(|| setsid().map(|_| ()).map_err(std::io::Error::from));
@@ -429,7 +498,7 @@ mod tests {
     // Create a private terminal with known cell and pixel dimensions. The parent must keep the PTY
     // open until the child exits. Opening the endpoint here lets descriptor tests inherit it
     // without opening a terminal device in the child's new session.
-    fn terminal_with_size() -> (rustix::fd::OwnedFd, File) {
+    pub(crate) fn terminal_with_size() -> (rustix::fd::OwnedFd, File) {
         let pty = openpt(OpenptFlags::RDWR).unwrap();
         grantpt(&pty).unwrap();
         unlockpt(&pty).unwrap();

@@ -36,7 +36,7 @@
 //!
 //! ### Supported Commands
 //!
-//! - Module [`cursor`](cursor/index.html)
+//! - Module [`cursor`]
 //!   - Visibility - [`Show`](cursor/struct.Show.html), [`Hide`](cursor/struct.Hide.html)
 //!   - Appearance - [`EnableBlinking`](cursor/struct.EnableBlinking.html),
 //!     [`DisableBlinking`](cursor/struct.DisableBlinking.html),
@@ -49,13 +49,13 @@
 //!     [`MoveToRow`](cursor/struct.MoveToRow.html),
 //!     [`MoveToNextLine`](cursor/struct.MoveToNextLine.html),
 //!     [`MoveToPreviousLine`](cursor/struct.MoveToPreviousLine.html)
-//! - Module [`event`](event/index.html)
+//! - Module [`event`]
 //!   - Keyboard events -
 //!     [`PushKeyboardEnhancementFlags`](event/struct.PushKeyboardEnhancementFlags.html),
 //!     [`PopKeyboardEnhancementFlags`](event/struct.PopKeyboardEnhancementFlags.html)
 //!   - Mouse events - [`EnableMouseCapture`](event/struct.EnableMouseCapture.html),
 //!     [`DisableMouseCapture`](event/struct.DisableMouseCapture.html)
-//! - Module [`style`](style/index.html)
+//! - Module [`style`]
 //!   - Colors - [`SetForegroundColor`](style/struct.SetForegroundColor.html),
 //!     [`SetBackgroundColor`](style/struct.SetBackgroundColor.html),
 //!     [`ResetColor`](style/struct.ResetColor.html), [`SetColors`](style/struct.SetColors.html)
@@ -64,9 +64,11 @@
 //!     [`PrintStyledContent`](style/struct.PrintStyledContent.html)
 //!   - Hyperlinks - [`StartHyperlink`](style/struct.StartHyperlink.html),
 //!     [`EndHyperlink`](style/struct.EndHyperlink.html)
-//! - Module [`terminal`](terminal/index.html)
+//! - Module [`terminal`]
 //!   - Scrolling - [`ScrollUp`](terminal/struct.ScrollUp.html),
-//!     [`ScrollDown`](terminal/struct.ScrollDown.html)
+//!     [`ScrollDown`](terminal/struct.ScrollDown.html),
+//!     [`SetScrollingRegion`](terminal/struct.SetScrollingRegion.html),
+//!     [`ResetScrollingRegion`](terminal/struct.ResetScrollingRegion.html)
 //!   - Miscellaneous - [`Clear`](terminal/struct.Clear.html),
 //!     [`SetSize`](terminal/struct.SetSize.html), [`SetTitle`](terminal/struct.SetTitle.html),
 //!     [`DisableLineWrap`](terminal/struct.DisableLineWrap.html),
@@ -75,8 +77,7 @@
 //!     [`LeaveAlternateScreen`](terminal/struct.LeaveAlternateScreen.html),
 //!     [`EnableAlternateScrollMode`](terminal/struct.EnableAlternateScrollMode.html),
 //!     [`DisableAlternateScrollMode`](terminal/struct.DisableAlternateScrollMode.html)
-//! - Module [`clipboard`](clipboard/index.html) (requires [`feature =
-//!   "osc52"`](#optional-features))
+//! - Module [`clipboard`] (requires [`feature = "osc52"`](#optional-features))
 //!   - Clipboard - [`CopyToClipboard`](clipboard/struct.CopyToClipboard.html)
 //!
 //! ### Command Execution
@@ -293,6 +294,7 @@
 //! [stdout]: https://doc.rust-lang.org/std/io/fn.stdout.html
 //! [stderr]: https://doc.rust-lang.org/std/io/fn.stderr.html
 //! [flush]: https://doc.rust-lang.org/std/io/trait.Write.html#tymethod.flush
+#![cfg_attr(not(feature = "osc52"), doc = "[`clipboard`]: clipboard/index.html")]
 
 pub use crate::command::{Command, ExecutableCommand, QueueableCommand, SynchronizedUpdate};
 
@@ -314,4 +316,5 @@ pub mod clipboard;
 /// A module that exposes one function to check if the current terminal supports ANSI sequences.
 pub mod ansi_support;
 mod command;
+mod csi;
 pub(crate) mod macros;

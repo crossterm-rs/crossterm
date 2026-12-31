@@ -20,10 +20,6 @@ updates:
 
   - package-ecosystem: cargo
     directory: /
-    # Leave Cargo.toml unchanged when its requirements already permit the update. If they do not,
-    # widen the requirement so useful out-of-range releases are surfaced for normal review.
-    # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#versioning-strategy
-    versioning-strategy: increase-if-necessary
     schedule:
       interval: monthly
     cooldown:
