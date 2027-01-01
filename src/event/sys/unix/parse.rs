@@ -231,13 +231,14 @@ where
         .map_err(|_| could_not_parse_event_error())
 }
 
-fn modifier_and_kind_parsed(iter: &mut dyn Iterator<Item = &str>) -> io::Result<(u8, u8)> {
+fn modifier_and_kind_parsed(iter: &mut dyn Iterator<Item = &str>) -> io::Result<(u16, u8)> {
     let mut sub_split = iter
         .next()
         .ok_or_else(could_not_parse_event_error)?
         .split(':');
 
-    let modifier_mask = next_parsed::<u8>(&mut sub_split)?;
+    // The mask is 1 + a bitmask up to num lock (128), so it can reach 256.
+    let modifier_mask = next_parsed::<u16>(&mut sub_split)?;
 
     if let Ok(kind_code) = next_parsed::<u8>(&mut sub_split) {
         Ok((modifier_mask, kind_code))
@@ -291,7 +292,7 @@ fn parse_csi_primary_device_attributes(buffer: &[u8]) -> io::Result<Option<Inter
     Ok(Some(InternalEvent::PrimaryDeviceAttributes))
 }
 
-fn parse_modifiers(mask: u8) -> KeyModifiers {
+fn parse_modifiers(mask: u16) -> KeyModifiers {
     let modifier_mask = mask.saturating_sub(1);
     let mut modifiers = KeyModifiers::empty();
     if modifier_mask & 1 != 0 {
@@ -315,7 +316,7 @@ fn parse_modifiers(mask: u8) -> KeyModifiers {
     modifiers
 }
 
-fn parse_modifiers_to_state(mask: u8) -> KeyEventState {
+fn parse_modifiers_to_state(mask: u16) -> KeyEventState {
     let modifier_mask = mask.saturating_sub(1);
     let mut state = KeyEventState::empty();
     if modifier_mask & 64 != 0 {
@@ -355,7 +356,7 @@ pub(crate) fn parse_csi_modifier_key_code(buffer: &[u8]) -> io::Result<Option<In
                 parse_modifiers(
                     (buffer[buffer.len() - 2] as char)
                         .to_digit(10)
-                        .ok_or_else(could_not_parse_event_error)? as u8,
+                        .ok_or_else(could_not_parse_event_error)? as u16,
                 ),
                 KeyEventKind::Press,
             )
@@ -631,7 +632,7 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
     // This carries the same key as the `CSI codepoint ; modifiers u` form, so it is parsed as that
     // form.
     if first == MODIFY_OTHER_KEYS {
-        let modifier_mask = next_parsed::<u8>(&mut split)?;
+        let modifier_mask = next_parsed::<u16>(&mut split)?;
         let codepoint = next_parsed::<u32>(&mut split)?;
         if split.next().is_some() {
             return Err(could_not_parse_event_error());
@@ -1634,6 +1635,45 @@ mod tests {
                 )
             ))),
         );
+    }
+
+    #[test]
+    fn test_parse_modifier_mask_256() {
+        // The kitty modifier mask is 1 + a bitmask whose highest bits are
+        // caps lock (64) and num lock (128), so every modifier and both
+        // locks together encode as 256, which does not fit in a u8.
+        let modifiers = KeyModifiers::SHIFT
+            | KeyModifiers::ALT
+            | KeyModifiers::CONTROL
+            | KeyModifiers::SUPER
+            | KeyModifiers::HYPER
+            | KeyModifiers::META;
+        let state = KeyEventState::CAPS_LOCK | KeyEventState::NUM_LOCK;
+        let expected = |code| {
+            Some(InternalEvent::Event(Event::Key(
+                KeyEvent::new_with_kind_and_state(code, modifiers, KeyEventKind::Press, state),
+            )))
+        };
+        assert_eq!(
+            parse_event(b"\x1B[97;256u", false).unwrap(),
+            expected(KeyCode::Char('a')),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[3;256~", false).unwrap(),
+            expected(KeyCode::Delete),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;256;97~", false).unwrap(),
+            expected(KeyCode::Char('a')),
+        );
+        // The arrow-key form reports the same modifiers.
+        match parse_event(b"\x1B[1;256A", false).unwrap() {
+            Some(InternalEvent::Event(Event::Key(key))) => {
+                assert_eq!(key.code, KeyCode::Up);
+                assert_eq!(key.modifiers, modifiers);
+            }
+            other => panic!("expected an Up key event, got {other:?}"),
+        }
     }
 
     #[test]
