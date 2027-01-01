@@ -8,6 +8,10 @@ use super::{KeyCode, KeyModifiers};
 use super::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
 
 /// Represents a keyboard event kind.
+///
+/// See the documentation of [`KeyEvent::kind`] for when this is meaningful:
+/// without keyboard enhancement flags, every event is reported as
+/// [`KeyEventKind::Press`].
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, PartialOrd, Ord, PartialEq, Eq, Clone, Copy, Hash)]
 pub enum KeyEventKind {
@@ -126,6 +130,14 @@ pub struct KeyEvent {
     /// - Unix: [`KeyboardEnhancementFlags::REPORT_EVENT_TYPES`] has been enabled with
     ///   [`PushKeyboardEnhancementFlags`].
     /// - Windows: always
+    ///
+    /// When it is not set, there is no separate "unset" value: `kind` is
+    /// [`KeyEventKind::Press`], because a plain key press is all a terminal
+    /// without event-type reporting can report. In other words, without
+    /// `REPORT_EVENT_TYPES` (on Unix) every key event looks like a press,
+    /// and repeats and releases are not reported at all. Only read `kind`
+    /// to tell presses, repeats and releases apart if you enabled that flag
+    /// (or are on Windows); otherwise treat every event as a press.
     pub kind: KeyEventKind,
     /// Keyboard state.
     ///
