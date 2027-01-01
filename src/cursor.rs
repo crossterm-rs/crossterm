@@ -102,6 +102,8 @@ impl Command for MoveTo {
 /// * `MoveToNextLine(1)` moves to the next line.
 /// * `MoveToNextLine(0)` usually does the same, because most terminals treat 0 as 1. See [Moving by
 ///   zero](crate::cursor#moving-by-zero).
+/// * The cursor stops at the bottom line, and the terminal does not scroll. To go to a new line and
+///   scroll if there is none left, print `"\n"` instead, or `"\r\n"` in raw mode.
 /// * Commands must be executed/queued for execution otherwise they do nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveToNextLine(pub u16);
@@ -237,6 +239,7 @@ impl Command for MoveRight {
 /// * `MoveDown(1)` moves the cursor down one cell.
 /// * `MoveDown(0)` usually does the same, because most terminals treat 0 as 1. See [Moving by
 ///   zero](crate::cursor#moving-by-zero).
+/// * The cursor stops at the bottom line, and the terminal does not scroll.
 /// * Commands must be executed/queued for execution otherwise they do nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveDown(pub u16);
