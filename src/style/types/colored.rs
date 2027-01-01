@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::csi::{CsiPart, write_parts};
-use crate::style::{Color, parse_next_u8};
+use crate::style::Color;
+use crate::style::types::color::split_ansi;
 
 /// Represents a foreground or background color.
 ///
@@ -69,25 +70,20 @@ impl Colored {
     pub fn parse_ansi(ansi: &str) -> Option<Self> {
         use Colored::{BackgroundColor, ForegroundColor, UnderlineColor};
 
-        let values = &mut ansi.split(';');
+        let (values, colon) = split_ansi(ansi);
+        let (first, rest) = values.split_first()?;
 
-        let output = match parse_next_u8(values)? {
-            38 => return Color::parse_ansi_iter(values).map(ForegroundColor),
-            48 => return Color::parse_ansi_iter(values).map(BackgroundColor),
-            58 => return Color::parse_ansi_iter(values).map(UnderlineColor),
+        match first.parse::<u8>().ok()? {
+            38 => Color::parse_ansi_parts(rest, colon).map(ForegroundColor),
+            48 => Color::parse_ansi_parts(rest, colon).map(BackgroundColor),
+            58 => Color::parse_ansi_parts(rest, colon).map(UnderlineColor),
 
-            39 => ForegroundColor(Color::Reset),
-            49 => BackgroundColor(Color::Reset),
-            59 => UnderlineColor(Color::Reset),
+            39 if rest.is_empty() => Some(ForegroundColor(Color::Reset)),
+            49 if rest.is_empty() => Some(BackgroundColor(Color::Reset)),
+            59 if rest.is_empty() => Some(UnderlineColor(Color::Reset)),
 
-            _ => return None,
-        };
-
-        if values.next().is_some() {
-            return None;
+            _ => None,
         }
-
-        Some(output)
     }
 
     /// Checks whether ansi color sequences are disabled by setting of NO_COLOR
@@ -242,6 +238,15 @@ mod tests {
     }
 
     #[rstest]
+    #[case::fg_indexed_colon("38:5:26", ForegroundColor(AnsiValue(26)))]
+    #[case::bg_rgb_colon("48:2:50:60:70", BackgroundColor(Rgb { r: 50, g: 60, b: 70 }))]
+    #[case::fg_rgb_colon_colorspace("38:2::50:60:70", ForegroundColor(Rgb { r: 50, g: 60, b: 70 }))]
+    #[case::underline_indexed_colon("58:5:9", UnderlineColor(Red))]
+    fn test_parse_colon_ansi_color(#[case] ansi: &str, #[case] expected: Colored) {
+        assert_eq!(Colored::parse_ansi(ansi), Some(expected));
+    }
+
+    #[rstest]
     #[case::empty("")]
     #[case::one_separator(";")]
     #[case::two_separators(";;")]
@@ -286,6 +291,8 @@ mod tests {
     #[case::bg_rgb_blue_out_of_range("48;2;0;2;257")]
     #[case::bg_rgb_trailing_separator("48;2;0;2;25;")]
     #[case::bg_rgb_extra_value("48;2;0;2;25;3")]
+    #[case::fg_mixed_separators("38:5;26")]
+    #[case::fg_rgb_colon_extra_value("38:2::0:2:25:3")]
     fn test_parse_invalid_ansi_color(#[case] ansi: &str) {
         assert_eq!(Colored::parse_ansi(ansi), None);
     }
