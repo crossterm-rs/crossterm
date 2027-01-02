@@ -6,7 +6,7 @@ use signal_hook::low_level::pipe;
 
 use crate::event::Event;
 use crate::event::timeout::PollTimeout;
-use filedescriptor::{POLLIN, poll, pollfd};
+use filedescriptor::{POLLERR, POLLHUP, POLLIN, poll, pollfd};
 
 #[cfg(feature = "event-stream")]
 use crate::event::sys::Waker;
@@ -79,17 +79,40 @@ impl UnixInternalEventSource {
 ///
 /// Similar to `std::io::Read::read_to_end`, except this function
 /// only fills the given buffer and does not read beyond that.
-fn read_complete(fd: &FileDesc, buf: &mut [u8]) -> io::Result<usize> {
+///
+/// Returns `None` when the read would block and `Some(0)` at end of file. The
+/// two are distinct because a descriptor at EOF stays readable forever.
+fn read_complete(fd: &FileDesc, buf: &mut [u8]) -> io::Result<Option<usize>> {
     loop {
         match fd.read(buf) {
-            Ok(x) => return Ok(x),
+            Ok(x) => return Ok(Some(x)),
             Err(e) => match e.kind() {
-                io::ErrorKind::WouldBlock => return Ok(0),
+                io::ErrorKind::WouldBlock => return Ok(None),
                 io::ErrorKind::Interrupted => continue,
                 _ => return Err(e),
             },
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_stdin_hung_up(fd: &FileDesc<'_>) -> io::Result<bool> {
+    use mio::{Events, Interest, Poll, Token, unix::SourceFd};
+
+    // Darwin select reports both VEOF and hangup as readable. Keep using select
+    // for the owned /dev/tty fallback, which kqueue cannot monitor reliably.
+    let FileDesc::Borrowed(stdin) = fd else {
+        return Ok(false);
+    };
+    let mut poll = Poll::new()?;
+    poll.registry().register(
+        &mut SourceFd(&stdin.as_raw_fd()),
+        Token(0),
+        Interest::READABLE,
+    )?;
+    let mut events = Events::with_capacity(1);
+    poll.poll(&mut events, Some(Duration::ZERO))?;
+    Ok(events.iter().any(|event| event.is_read_closed()))
 }
 
 impl EventSource for UnixInternalEventSource {
@@ -137,29 +160,53 @@ impl EventSource for UnixInternalEventSource {
                 }
                 Ok(_) => (),
             };
+            let closed = fds[0].revents & (POLLERR | POLLHUP) != 0;
             if fds[0].revents & POLLIN != 0 {
                 loop {
-                    let read_count = read_complete(&self.tty, &mut self.tty_buffer)?;
-                    if read_count > 0 {
-                        self.parser.advance(
-                            &self.tty_buffer[..read_count],
-                            read_count == TTY_BUFFER_SIZE,
-                        );
-                    }
-
-                    if let Some(event) = self.parser.next() {
-                        return Ok(Some(event));
-                    }
-
-                    if read_count == 0 {
-                        break;
+                    let read = read_complete(&self.tty, &mut self.tty_buffer);
+                    #[cfg(target_os = "linux")]
+                    let read = read.map_err(|error| {
+                        super::hangup::input_error(&self.tty, error, fds[0].revents & POLLHUP != 0)
+                    });
+                    match read? {
+                        Some(0) => {
+                            let eof = closed || !rustix::termios::isatty(&self.tty);
+                            #[cfg(target_os = "macos")]
+                            let eof = eof || macos_stdin_hung_up(&self.tty)?;
+                            if eof {
+                                #[cfg(target_os = "linux")]
+                                return Err(super::hangup::closed_input(&self.tty));
+                                #[cfg(not(target_os = "linux"))]
+                                return Err(io::ErrorKind::UnexpectedEof.into());
+                            }
+                            break;
+                        }
+                        Some(read_count) => {
+                            self.parser.advance(
+                                &self.tty_buffer[..read_count],
+                                read_count == TTY_BUFFER_SIZE,
+                            );
+                            if let Some(event) = self.parser.next() {
+                                return Ok(Some(event));
+                            }
+                            if !closed {
+                                break;
+                            }
+                        }
+                        None => break,
                     }
                 }
+            }
+            if closed {
+                #[cfg(target_os = "linux")]
+                return Err(super::hangup::closed_input(&self.tty));
+                #[cfg(not(target_os = "linux"))]
+                return Err(io::ErrorKind::UnexpectedEof.into());
             }
             if fds[1].revents & POLLIN != 0 {
                 let fd = FileDesc::Borrowed(self.winch_signal_receiver.as_fd());
                 // drain the pipe
-                while read_complete(&fd, &mut [0; 1024])? != 0 {}
+                while read_complete(&fd, &mut [0; 1024])?.is_some_and(|n| n != 0) {}
                 let new_size = crate::terminal::size()?;
                 return Ok(Some(InternalEvent::Event(Event::Resize(
                     new_size.0, new_size.1,
@@ -170,7 +217,7 @@ impl EventSource for UnixInternalEventSource {
             if fds[2].revents & POLLIN != 0 {
                 let fd = FileDesc::Borrowed(self.wake_pipe.receiver.as_fd());
                 // drain the pipe
-                while read_complete(&fd, &mut [0; 1024])? != 0 {}
+                while read_complete(&fd, &mut [0; 1024])?.is_some_and(|n| n != 0) {}
 
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::Interrupted,
@@ -262,5 +309,74 @@ impl Iterator for Parser {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.internal_events.pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn try_read_returns_error_when_tty_is_at_eof() {
+        let (sender, receiver) = UnixStream::pair().unwrap();
+        drop(sender); // the fd is now permanently readable, with `read` returning 0
+
+        let fd = FileDesc::Owned(receiver.into());
+
+        let mut source = UnixInternalEventSource::from_file_descriptor(fd).unwrap();
+
+        let timeout = Duration::from_millis(500);
+        let start = Instant::now();
+        let result = source.try_read(Some(timeout));
+
+        let error = result.expect_err("EOF must surface as an error, not as a poll timeout");
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert!(
+            start.elapsed() < timeout,
+            "EOF must be detected without spinning until the timeout"
+        );
+    }
+
+    #[test]
+    fn partial_input_returns_to_poll_without_blocking() {
+        use std::io::Write;
+
+        let (mut sender, receiver) = UnixStream::pair().unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        sender.write_all(b"\x1b[").unwrap();
+        let fd = FileDesc::Owned(receiver.into());
+        let mut source = UnixInternalEventSource::from_file_descriptor(fd).unwrap();
+
+        let start = Instant::now();
+        let result = source.try_read(Some(Duration::from_millis(20))).unwrap();
+        assert_eq!(result, None);
+        assert!(
+            start.elapsed() < Duration::from_millis(500),
+            "partial input must return to poll instead of blocking in a second read"
+        );
+    }
+
+    #[cfg(feature = "bracketed-paste")]
+    #[test]
+    fn closed_tty_drains_queued_paste_before_eof() {
+        use std::io::Write;
+
+        let (mut sender, receiver) = UnixStream::pair().unwrap();
+        let mut input = Vec::from(&b"\x1b[200~"[..]);
+        input.extend_from_slice(&[b'a'; 1_500]);
+        input.extend_from_slice(b"\x1b[201~");
+        sender.write_all(&input).unwrap();
+        drop(sender);
+
+        let fd = FileDesc::Owned(receiver.into());
+        let mut source = UnixInternalEventSource::from_file_descriptor(fd).unwrap();
+        let event = source
+            .try_read(Some(Duration::from_millis(500)))
+            .unwrap()
+            .expect("queued paste must be returned before EOF");
+        assert_eq!(event, InternalEvent::Event(Event::Paste("a".repeat(1_500))));
     }
 }

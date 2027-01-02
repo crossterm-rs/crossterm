@@ -63,7 +63,8 @@ impl InternalEventReader {
         let poll_timeout = PollTimeout::new(timeout);
 
         loop {
-            let maybe_event = match event_source.try_read(poll_timeout.leftover()) {
+            // A huge timed poll waits indefinitely without consuming an EventStream wake.
+            let maybe_event = match event_source.try_read(poll_timeout.leftover().or(timeout)) {
                 Ok(None) => None,
                 Ok(Some(event)) => {
                     if filter.eval(&event) {
@@ -142,6 +143,23 @@ impl InternalEventReader {
 
         result
     }
+
+    /// Polls for a matching `InternalEvent` and consumes it without releasing the reader.
+    #[cfg(unix)]
+    pub(crate) fn drain_matching<F>(
+        &mut self,
+        timeout: Option<Duration>,
+        filter: &F,
+    ) -> io::Result<bool>
+    where
+        F: Filter,
+    {
+        if !self.poll(timeout, filter)? {
+            return Ok(false);
+        }
+        self.read(filter)?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -180,6 +198,59 @@ mod tests {
             reader
                 .poll(Some(Duration::from_secs(10)), &InternalEventFilter)
                 .is_err()
+        );
+    }
+
+    #[cfg(all(unix, feature = "event-stream", not(feature = "use-dev-tty")))]
+    #[test]
+    fn long_timed_poll_does_not_consume_a_pending_stream_wake() -> io::Result<()> {
+        use std::{io::Write, os::unix::net::UnixStream};
+
+        use crate::event::{KeyCode, source::unix::UnixInternalEventSource};
+        use crate::terminal::sys::file_descriptor::FileDesc;
+
+        let (input, mut peer) = UnixStream::pair()?;
+        let mut source =
+            UnixInternalEventSource::from_file_descriptor(FileDesc::Owned(input.into()))?;
+        source.waker().wake()?;
+        assert_eq!(source.try_read(Some(Duration::ZERO))?, None);
+        peer.write_all(b"x")?;
+        let mut reader = InternalEventReader {
+            source: Some(Box::new(source)),
+            events: VecDeque::new(),
+            skipped_events: Vec::new(),
+        };
+
+        assert!(reader.poll(Some(Duration::MAX), &InternalEventFilter)?);
+        assert_eq!(
+            reader.try_read(&InternalEventFilter),
+            Some(InternalEvent::Event(Event::Key(KeyCode::Char('x').into())))
+        );
+        peer.write_all(b"y")?;
+        assert!(!reader.poll(None, &InternalEventFilter)?);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drain_matching_consumes_one_matching_event_without_blocking() {
+        const EVENT: InternalEvent = InternalEvent::Event(Event::Resize(10, 10));
+        let mut reader = InternalEventReader {
+            events: VecDeque::new(),
+            source: Some(Box::new(FakeSource::with_events(&[EVENT]))),
+            skipped_events: Vec::with_capacity(32),
+        };
+
+        assert!(
+            reader
+                .drain_matching(Some(Duration::ZERO), &InternalEventFilter)
+                .unwrap()
+        );
+        assert!(reader.events.is_empty());
+        assert!(
+            !reader
+                .drain_matching(Some(Duration::ZERO), &InternalEventFilter)
+                .unwrap()
         );
     }
 
