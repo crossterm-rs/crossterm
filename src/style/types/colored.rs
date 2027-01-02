@@ -69,6 +69,24 @@ impl Colored {
     pub fn parse_ansi(ansi: &str) -> Option<Self> {
         use Colored::{BackgroundColor, ForegroundColor, UnderlineColor};
 
+        // Accept ITU-T T.416 colon-separated subparameters for SGR 58
+        // (`58:5:<n>` and `58:2:[<id>]:<r>:<g>:<b>`).
+        if let Some(rest) = ansi.strip_prefix("58:") {
+            if let Some(rgb) = rest.strip_prefix("2:") {
+                let mut values = rgb.split(':');
+                // Color space ID is optional and normally empty (`58:2::r:g:b`).
+                values.next()?;
+                let r = parse_next_u8(&mut values)?;
+                let g = parse_next_u8(&mut values)?;
+                let b = parse_next_u8(&mut values)?;
+                if values.next().is_some() {
+                    return None;
+                }
+                return Some(UnderlineColor(Color::Rgb { r, g, b }));
+            }
+            return Color::parse_ansi_iter(&mut rest.split(':')).map(UnderlineColor);
+        }
+
         let values = &mut ansi.split(';');
 
         let output = match parse_next_u8(values)? {
@@ -148,12 +166,29 @@ impl CsiPart for Colored {
                 }
             }
             Colored::UnderlineColor(new_color) => {
-                if new_color == Color::Reset {
-                    return f.write_str("59");
-                } else {
-                    f.write_str("58;")?;
-                    color = new_color;
-                }
+                // Use ITU-T T.416 colon-separated subparameters for SGR 58 so terminals like
+                // Windows Terminal don't misinterpret `;5;` / `;2;` / `;0` as SGR blink/faint/reset.
+                return match new_color {
+                    Color::Reset => f.write_str("59"),
+                    Color::Black => f.write_str("58:5:0"),
+                    Color::DarkGrey => f.write_str("58:5:8"),
+                    Color::Red => f.write_str("58:5:9"),
+                    Color::DarkRed => f.write_str("58:5:1"),
+                    Color::Green => f.write_str("58:5:10"),
+                    Color::DarkGreen => f.write_str("58:5:2"),
+                    Color::Yellow => f.write_str("58:5:11"),
+                    Color::DarkYellow => f.write_str("58:5:3"),
+                    Color::Blue => f.write_str("58:5:12"),
+                    Color::DarkBlue => f.write_str("58:5:4"),
+                    Color::Magenta => f.write_str("58:5:13"),
+                    Color::DarkMagenta => f.write_str("58:5:5"),
+                    Color::Cyan => f.write_str("58:5:14"),
+                    Color::DarkCyan => f.write_str("58:5:6"),
+                    Color::White => f.write_str("58:5:15"),
+                    Color::Grey => f.write_str("58:5:7"),
+                    Color::Rgb { r, g, b } => write_parts!(f, "58:2::", r, ":", g, ":", b),
+                    Color::AnsiValue(val) => write_parts!(f, "58:5:", val),
+                };
             }
         }
 
@@ -219,13 +254,21 @@ mod tests {
     #[case(BackgroundColor(Red), "48;5;9")]
     #[case(BackgroundColor(AnsiValue(255)), "48;5;255")]
     #[case(BackgroundColor(Rgb { r: 1, g: 2, b: 3 }), "48;2;1;2;3")]
-    #[case(UnderlineColor(Red), "58;5;9")]
-    #[case(UnderlineColor(AnsiValue(255)), "58;5;255")]
-    #[case(UnderlineColor(Rgb { r: 1, g: 2, b: 3 }), "58;2;1;2;3")]
+    #[case(UnderlineColor(Red), "58:5:9")]
+    #[case(UnderlineColor(AnsiValue(255)), "58:5:255")]
+    #[case(UnderlineColor(Rgb { r: 1, g: 2, b: 3 }), "58:2::1:2:3")]
     #[serial(ansi_color)]
     fn formats_and_parses_ansi(#[case] colored: Colored, #[case] ansi: &str) {
         Colored::set_ansi_color_disabled(false);
         assert_eq!(colored.to_string(), ansi);
+        assert_eq!(Colored::parse_ansi(ansi), Some(colored));
+    }
+
+    #[rstest]
+    #[case(UnderlineColor(Red), "58;5;9")]
+    #[case(UnderlineColor(AnsiValue(255)), "58;5;255")]
+    #[case(UnderlineColor(Rgb { r: 1, g: 2, b: 3 }), "58;2;1;2;3")]
+    fn parses_legacy_semicolon_underline_color(#[case] colored: Colored, #[case] ansi: &str) {
         assert_eq!(Colored::parse_ansi(ansi), Some(colored));
     }
 
@@ -286,6 +329,14 @@ mod tests {
     #[case::bg_rgb_blue_out_of_range("48;2;0;2;257")]
     #[case::bg_rgb_trailing_separator("48;2;0;2;25;")]
     #[case::bg_rgb_extra_value("48;2;0;2;25;3")]
+    #[case::ul_colon_missing_color_type("58:")]
+    #[case::ul_colon_unknown_color_type("58:0")]
+    #[case::ul_colon_indexed_missing_value("58:5")]
+    #[case::ul_colon_indexed_extra_value("58:5:9:2")]
+    #[case::ul_colon_rgb_missing_colorspace("58:2:1:2:3")]
+    #[case::ul_colon_rgb_missing_blue("58:2::1:2")]
+    #[case::ul_colon_rgb_extra_value("58:2::1:2:3:4")]
+    #[case::ul_colon_rgb_out_of_range("58:2::1:2:257")]
     fn test_parse_invalid_ansi_color(#[case] ansi: &str) {
         assert_eq!(Colored::parse_ansi(ansi), None);
     }
