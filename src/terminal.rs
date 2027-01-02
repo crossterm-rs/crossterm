@@ -205,6 +205,33 @@ pub fn window_size() -> io::Result<WindowSize> {
     sys::window_size()
 }
 
+/// Returns the terminal size in `(columns, rows)` of the terminal on `fd`.
+///
+/// Use this instead of [`size`] for a terminal you already have open, such as a pty, or when
+/// `/dev/tty` can't be opened, as in a Capsicum sandbox on FreeBSD.
+///
+/// # Example
+///
+/// ```no_run
+/// use std::fs::File;
+///
+/// let tty = File::options().read(true).write(true).open("/dev/tty")?;
+/// let (columns, rows) = crossterm::terminal::size_of(&tty)?;
+/// # std::io::Result::Ok(())
+/// ```
+#[cfg(unix)]
+pub fn size_of(fd: impl std::os::fd::AsFd) -> io::Result<(u16, u16)> {
+    sys::size_of(fd)
+}
+
+/// Returns the terminal size in cells and in pixels of the terminal on `fd`.
+///
+/// See [`size_of`] and [`window_size`].
+#[cfg(unix)]
+pub fn window_size_of(fd: impl std::os::fd::AsFd) -> io::Result<WindowSize> {
+    sys::window_size_of(fd)
+}
+
 /// Disables line wrapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DisableLineWrap;
