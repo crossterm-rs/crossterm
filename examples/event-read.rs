@@ -11,7 +11,7 @@ use crossterm::{
     cursor::position,
     event::{
         DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-        EnableFocusChange, EnableMouseCapture, Event, KeyCode, read,
+        EnableFocusChange, EnableMouseCapture, Event, KeyCode, ReadOptions, read, read_with,
     },
     execute, queue,
     terminal::{disable_raw_mode, enable_raw_mode},
@@ -26,8 +26,8 @@ const HELP: &str = r#"Blocking read()
 
 fn print_events() -> io::Result<()> {
     loop {
-        // Blocking read
-        let event = read()?;
+        // Blocking read, including key releases
+        let event = read_with(ReadOptions::with_key_releases())?;
 
         println!("Event: {event:?}\r");
 

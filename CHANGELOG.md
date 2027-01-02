@@ -2,6 +2,15 @@
 
 ## Breaking ⚠️
 
+- Stop reporting key releases from `read`, `poll`, `try_read` and `EventStream::new`
+  ([#797](https://github.com/crossterm-rs/crossterm/issues/797), #752). Windows sent them for
+  every key, so apps that did not check `KeyEvent::kind` acted twice, and an app started from a
+  command line first saw the release of Enter. New users hit this often enough that the default
+  now does the right thing. Apps that use releases, on
+  any platform, need `read_with`, `poll_with`, `try_read_with` or `EventStream::with_options`
+  with `ReadOptions::with_key_releases()`. Checks that only skipped releases, such as
+  `key.is_press()`, can be removed, unless you push `REPORT_EVENT_TYPES` and also want to skip
+  repeats.
 - Raise the minimum supported Rust version from 1.63 to 1.85.
 - Remove `IsTty` trait.
   Use the standard library's [`std::io::IsTerminal`](https://doc.rust-lang.org/std/io/trait.IsTerminal.html) trait instead,

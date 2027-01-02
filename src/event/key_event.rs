@@ -126,6 +126,9 @@ pub struct KeyEvent {
     /// - Unix: [`KeyboardEnhancementFlags::REPORT_EVENT_TYPES`] has been enabled with
     ///   [`PushKeyboardEnhancementFlags`].
     /// - Windows: always
+    ///
+    /// [`KeyEventKind::Release`] is only reported when asked for with
+    /// [`ReadOptions::with_key_releases`](super::ReadOptions::with_key_releases).
     pub kind: KeyEventKind,
     /// Keyboard state.
     ///
