@@ -6,8 +6,6 @@ use std::{
 #[cfg(feature = "serde")]
 use std::fmt;
 
-use crate::style::parse_next_u8;
-
 /// Represents a color.
 ///
 /// # Platform-specific Notes
@@ -113,6 +111,7 @@ impl Color {
     ///         b: 70
     ///     })
     /// );
+    /// assert_eq!(Color::parse_ansi("5:26"), Some(Color::AnsiValue(26)));
     /// assert_eq!(Color::parse_ansi("invalid color"), None);
     /// ```
     ///
@@ -120,18 +119,20 @@ impl Color {
     ///
     /// See also: [`Colored::parse_ansi`](crate::style::Colored::parse_ansi).
     pub fn parse_ansi(ansi: &str) -> Option<Self> {
-        Self::parse_ansi_iter(&mut ansi.split(';'))
+        let (values, colon) = split_ansi(ansi);
+        Self::parse_ansi_parts(&values, colon)
     }
 
-    /// The logic for parse_ansi, takes an iterator of the sequences terms (the numbers between the
-    /// ';'). It's a separate function so it can be used by both Color::parse_ansi and
-    /// colored::parse_ansi.
+    /// The logic for parse_ansi, takes the sequence terms (the numbers between
+    /// the separators). It's a separate function so it can be used by both
+    /// Color::parse_ansi and colored::parse_ansi.
     /// Tested in Colored tests.
-    pub(crate) fn parse_ansi_iter<'a>(values: &mut impl Iterator<Item = &'a str>) -> Option<Self> {
-        let color = match parse_next_u8(values)? {
-            // 8 bit colors: `5;<n>`
-            5 => {
-                let n = parse_next_u8(values)?;
+    pub(crate) fn parse_ansi_parts(values: &[&str], colon: bool) -> Option<Self> {
+        let parse = |s: &str| s.parse::<u8>().ok();
+        let color = match values {
+            // 8 bit colors: `5;<n>` or `5:<n>`
+            [five, n] if parse(five) == Some(5) => {
+                let n = parse(n)?;
 
                 use Color::*;
                 [
@@ -157,20 +158,38 @@ impl Color {
                 .unwrap_or(Color::AnsiValue(n))
             }
 
-            // 24 bit colors: `2;<r>;<g>;<b>`
-            2 => Color::Rgb {
-                r: parse_next_u8(values)?,
-                g: parse_next_u8(values)?,
-                b: parse_next_u8(values)?,
+            // 24 bit colors: `2;<r>;<g>;<b>` or `2:<r>:<g>:<b>`
+            [two, r, g, b] if parse(two) == Some(2) => Color::Rgb {
+                r: parse(r)?,
+                g: parse(g)?,
+                b: parse(b)?,
             },
+
+            // ITU T.416 colon form with a colour space id, usually empty:
+            // `2::<r>:<g>:<b>` or `2:<cs>:<r>:<g>:<b>`
+            [two, cs, r, g, b]
+                if colon && parse(two) == Some(2) && (cs.is_empty() || parse(cs).is_some()) =>
+            {
+                Color::Rgb {
+                    r: parse(r)?,
+                    g: parse(g)?,
+                    b: parse(b)?,
+                }
+            }
 
             _ => return None,
         };
-        // If there's another value, it's unexpected so return None.
-        if values.next().is_some() {
-            return None;
-        }
         Some(color)
+    }
+}
+
+/// Split an ANSI colour sequence on `;`, or on `:` for the colon-separated
+/// form. Mixed separators are left in the terms, so they fail to parse.
+pub(crate) fn split_ansi(ansi: &str) -> (Vec<&str>, bool) {
+    if ansi.contains(':') && !ansi.contains(';') {
+        (ansi.split(':').collect(), true)
+    } else {
+        (ansi.split(';').collect(), false)
     }
 }
 
