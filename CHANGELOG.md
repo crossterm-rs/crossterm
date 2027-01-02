@@ -110,6 +110,9 @@
   as it does on some keyboard layouts.
 - Fix Escape being dropped on Windows when it starts a terminal reply or an escape sequence that
   ConPTY passes through, such as `ESC[13;2u`. It is now reported as `KeyCode::Esc`.
+- Fix `event::poll` blocking past its timeout on Unix when the tty holds an incomplete
+  escape sequence. The event source now reads once per readiness notification instead of
+  looping on a blocking fd until `WouldBlock` (#1223).
 - Fix modified keys such as Ctrl+Enter and Shift+Enter being dropped on Unix when the terminal sends
   them in xterm's `modifyOtherKeys` format, as Ghostty does by default and tmux does with
   `extended-keys always` (#1180).
