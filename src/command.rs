@@ -56,6 +56,51 @@ impl<T: Command + ?Sized> Command for &T {
     }
 }
 
+/// Runs the command if there is one. `None` does nothing.
+///
+/// This makes a command conditional without splitting up a [`queue!`](crate::queue) or
+/// [`execute!`](crate::execute) call:
+///
+/// ```
+/// use crossterm::{cursor::MoveLeft, queue, style::Print};
+///
+/// # fn main() -> std::io::Result<()> {
+/// let columns = 0;
+/// let mut output = Vec::new();
+/// queue!(
+///     output,
+///     (columns > 0).then_some(MoveLeft(columns)),
+///     Print("text"),
+/// )?;
+/// # Ok(())
+/// # }
+/// ```
+impl<T: Command> Command for Option<T> {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        match self {
+            Some(command) => command.write_ansi(f),
+            None => Ok(()),
+        }
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        match self {
+            Some(command) => command.execute_winapi(),
+            None => Ok(()),
+        }
+    }
+
+    #[cfg(windows)]
+    fn is_ansi_code_supported(&self) -> bool {
+        match self {
+            Some(command) => command.is_ansi_code_supported(),
+            // Nothing is written, so there is no need to fall back to WinAPI.
+            None => true,
+        }
+    }
+}
+
 /// An interface for types that can queue commands for further execution.
 pub trait QueueableCommand {
     /// Queues the given command for further execution.
@@ -295,4 +340,24 @@ pub(crate) fn execute_fmt(f: &mut impl fmt::Write, command: impl Command) -> fmt
     }
 
     command.write_ansi(f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cursor::MoveLeft;
+
+    #[test]
+    fn some_command_writes_the_command() {
+        let mut ansi = String::new();
+        Some(MoveLeft(2)).write_ansi(&mut ansi).unwrap();
+        assert_eq!(ansi, "\x1b[2D");
+    }
+
+    #[test]
+    fn none_command_writes_nothing() {
+        let mut ansi = String::new();
+        None::<MoveLeft>.write_ansi(&mut ansi).unwrap();
+        assert_eq!(ansi, "");
+    }
 }
