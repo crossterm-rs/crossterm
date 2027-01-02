@@ -25,6 +25,9 @@ const TTY_BUFFER_SIZE: usize = 1_024;
 pub(crate) struct UnixInternalEventSource {
     poll: Poll,
     events: Events,
+    // Tokens from the last poll that no read has handled yet. Returning one event ends
+    // a read, and mio reports each readiness edge once, so the rest wait here.
+    pending: VecDeque<Token>,
     parser: Parser,
     tty_buffer: [u8; TTY_BUFFER_SIZE],
     tty_fd: FileDesc<'static>,
@@ -55,6 +58,7 @@ impl UnixInternalEventSource {
         Ok(UnixInternalEventSource {
             poll,
             events: Events::with_capacity(3),
+            pending: VecDeque::with_capacity(3),
             parser: Parser::default(),
             tty_buffer: [0u8; TTY_BUFFER_SIZE],
             tty_fd: input_fd,
@@ -74,24 +78,28 @@ impl EventSource for UnixInternalEventSource {
         let timeout = PollTimeout::new(timeout);
 
         loop {
-            if let Err(e) = self.poll.poll(&mut self.events, timeout.leftover()) {
-                // Mio will throw an interrupted error in case of cursor position retrieval. We need
-                // to retry until it succeeds. Previous versions of Mio (< 0.7)
-                // would automatically retry the poll call if it was interrupted (if EINTR was
-                // returned). https://docs.rs/mio/0.7.0/mio/struct.Poll.html#notes
-                if e.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                } else {
-                    return Err(e);
-                }
-            };
+            if self.pending.is_empty() {
+                if let Err(e) = self.poll.poll(&mut self.events, timeout.leftover()) {
+                    // Mio will throw an interrupted error in case of cursor position retrieval.
+                    // We need to retry until it succeeds. Previous versions of Mio (< 0.7)
+                    // would automatically retry the poll call if it was interrupted (if EINTR
+                    // was returned). https://docs.rs/mio/0.7.0/mio/struct.Poll.html#notes
+                    if e.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    } else {
+                        return Err(e);
+                    }
+                };
 
-            if self.events.is_empty() {
-                // No readiness events = timeout
-                return Ok(None);
+                if self.events.is_empty() {
+                    // No readiness events = timeout
+                    return Ok(None);
+                }
+
+                self.pending.extend(self.events.iter().map(|x| x.token()));
             }
 
-            for token in self.events.iter().map(|x| x.token()) {
+            while let Some(token) = self.pending.pop_front() {
                 match token {
                     TTY_TOKEN => {
                         loop {
@@ -151,6 +159,48 @@ impl EventSource for UnixInternalEventSource {
     #[cfg(feature = "event-stream")]
     fn waker(&self) -> Waker {
         self.waker.clone()
+    }
+}
+
+#[cfg(all(test, feature = "event-stream"))]
+mod readiness_tests {
+    use std::{
+        io::{self, Write},
+        os::{fd::OwnedFd, unix::net::UnixStream},
+        time::Duration,
+    };
+
+    use super::UnixInternalEventSource;
+    use crate::{
+        event::{Event, KeyCode, internal::InternalEvent, source::EventSource},
+        terminal::sys::file_descriptor::FileDesc,
+    };
+
+    /// One poll can report input and a wake together. Returning the first must not drop
+    /// the second: mio reports each edge once, so polling again would not see it.
+    #[test]
+    fn a_read_keeps_the_rest_of_the_readiness_batch() {
+        let (mut terminal, input) = UnixStream::pair().unwrap();
+        // A read past the input must report WouldBlock, never block the test.
+        input.set_nonblocking(true).unwrap();
+        let input = FileDesc::Owned(OwnedFd::from(input));
+        let mut source = UnixInternalEventSource::from_file_descriptor(input).unwrap();
+        terminal.write_all(b"a").unwrap();
+        source.waker().wake().unwrap();
+
+        let (mut key, mut woken) = (false, false);
+        for _ in 0..2 {
+            match source.try_read(Some(Duration::ZERO)) {
+                Ok(Some(InternalEvent::Event(Event::Key(event))))
+                    if event.code == KeyCode::Char('a') =>
+                {
+                    key = true
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => woken = true,
+                other => panic!("expected the key and the wake, got {other:?}"),
+            }
+        }
+        assert!(key && woken);
     }
 }
 
