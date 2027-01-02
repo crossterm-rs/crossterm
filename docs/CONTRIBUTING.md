@@ -2,6 +2,28 @@
 
 I would appreciate any contributions to this crate. However, some things are handy to know.
 
+## Before you open a pull request
+
+AI-assisted contributions are welcome. Drive-by contributions aren't, however they're made.
+
+A fix found by scanning the code costs almost nothing to produce, but a maintainer still has to
+review it. That's a bad trade when nobody has hit the problem, so we close those pull requests
+even when the code is correct. Please don't use this project to build a contribution history.
+
+Only open a pull request or issue if you use crossterm, directly or through something built on it,
+and hit this problem or need this change. Then, in the pull request:
+
+- say how you use crossterm and how you ran into the problem
+- link related issues and pull requests, and say how yours differs
+
+You must understand the change and answer review comments yourself. Open one pull request at a time
+until it has been reviewed.
+
+For bulk or complex changes, discuss the idea first in the [#crossterm] channel on the
+[Ratatui Discord].
+
+If you use AI tools, read the [AI policy](../AI-POLICY.md) too.
+
 ## Code Style
 
 ### Formatting
@@ -176,3 +198,6 @@ Run the advisory Clippy check locally with:
 ```sh
 rustup run beta cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
+
+[#crossterm]: https://discord.com/channels/1070692720437383208/1580943262062084137
+[Ratatui Discord]: https://discord.gg/pMCEU9hNEj
