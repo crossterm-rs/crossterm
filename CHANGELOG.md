@@ -128,6 +128,8 @@
   attributes (#831).
 - Fix `execute!` evaluating its writer twice, which panicked with a `RefCell` borrow, such as
   `execute!(writer.borrow_mut(), ..)`, and deadlocked with a `Mutex` lock (#1028).
+- Fix `KeyEvent::state` missing `CAPS_LOCK` and `NUM_LOCK` on Unix for the arrow keys, Home, End,
+  keypad 5 and F1 to F4 when the kitty keyboard protocol is enabled. Other keys already had them.
 
 # Version 0.29
 
