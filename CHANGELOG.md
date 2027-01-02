@@ -95,6 +95,9 @@
 - Fix `Colors::from(Colored::UnderlineColor(_))` setting the background
   color. `Colors` has no underline field, so the color is now dropped
   instead of being applied to the background.
+- Keep unread Unix Mio input available after a wake or resize shares its
+  readiness batch. Incomplete input returns to polling instead of blocking
+  on a second read (#1173).
 - Fix keypad 5 being dropped on Unix when Num Lock is off. It is now `KeyCode::KeypadBegin` with
   `KeyEventState::KEYPAD` (#1169).
 - Fix emoji and other characters outside the Basic Multilingual Plane being dropped
