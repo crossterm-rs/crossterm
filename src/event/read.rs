@@ -143,6 +143,23 @@ impl InternalEventReader {
 
         result
     }
+
+    /// Polls for a matching `InternalEvent` and consumes it without releasing the reader.
+    #[cfg(unix)]
+    pub(crate) fn drain_matching<F>(
+        &mut self,
+        timeout: Option<Duration>,
+        filter: &F,
+    ) -> io::Result<bool>
+    where
+        F: Filter,
+    {
+        if !self.poll(timeout, filter)? {
+            return Ok(false);
+        }
+        self.read(filter)?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -212,6 +229,29 @@ mod tests {
         peer.write_all(b"y")?;
         assert!(!reader.poll(None, &InternalEventFilter)?);
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drain_matching_consumes_one_matching_event_without_blocking() {
+        const EVENT: InternalEvent = InternalEvent::Event(Event::Resize(10, 10));
+        let mut reader = InternalEventReader {
+            events: VecDeque::new(),
+            source: Some(Box::new(FakeSource::with_events(&[EVENT]))),
+            skipped_events: Vec::with_capacity(32),
+        };
+
+        assert!(
+            reader
+                .drain_matching(Some(Duration::ZERO), &InternalEventFilter)
+                .unwrap()
+        );
+        assert!(reader.events.is_empty());
+        assert!(
+            !reader
+                .drain_matching(Some(Duration::ZERO), &InternalEventFilter)
+                .unwrap()
+        );
     }
 
     #[test]

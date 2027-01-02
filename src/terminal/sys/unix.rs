@@ -184,15 +184,13 @@ fn query_keyboard_enhancement_flags_raw() -> io::Result<Option<KeyboardEnhanceme
 
 /// Drain a Primary Device Attributes reply if it is already queued or arrives soon.
 ///
-/// `internal::read` waits indefinitely, so a terminal that answers `CSI ? u` but never
-/// answers `CSI c` would hang here. Bound the wait to the same timeout as the flags probe.
+/// Poll and consume under one reader lock, so a concurrent reader cannot remove the
+/// reply between them. Bound the lock and poll wait to the flags probe timeout.
 #[cfg(feature = "events")]
 fn flush_primary_device_attributes(timeout: std::time::Duration) {
     use crate::event::{filter::PrimaryDeviceAttributesFilter, internal};
 
-    if let Ok(true) = internal::poll(Some(timeout), &PrimaryDeviceAttributesFilter) {
-        let _ = internal::read(&PrimaryDeviceAttributesFilter);
-    }
+    let _ = internal::drain_matching(timeout, &PrimaryDeviceAttributesFilter);
 }
 
 #[cfg(test)]

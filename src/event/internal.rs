@@ -54,6 +54,22 @@ where
     reader.read(filter)
 }
 
+/// Polls for a matching event and consumes it under one reader lock.
+///
+/// Returns `Ok(false)` if the lock or the event is unavailable within `timeout`.
+#[cfg(unix)]
+pub(crate) fn drain_matching<F>(timeout: Duration, filter: &F) -> std::io::Result<bool>
+where
+    F: Filter,
+{
+    let poll_timeout = PollTimeout::new(Some(timeout));
+    let Some(mut reader) = try_lock_event_reader_for(timeout) else {
+        return Ok(false);
+    };
+    let timeout = poll_timeout.leftover().or(Some(timeout));
+    reader.drain_matching(timeout, filter)
+}
+
 /// Reads a single `InternalEvent`. Non-blocking.
 pub(crate) fn try_read<F>(filter: &F) -> Option<InternalEvent>
 where
