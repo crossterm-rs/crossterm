@@ -189,6 +189,9 @@ impl EventSource for UnixInternalEventSource {
                             if let Some(event) = self.parser.next() {
                                 return Ok(Some(event));
                             }
+                            if !closed {
+                                break;
+                            }
                         }
                         None => break,
                     }
@@ -333,5 +336,47 @@ mod tests {
             start.elapsed() < timeout,
             "EOF must be detected without spinning until the timeout"
         );
+    }
+
+    #[test]
+    fn partial_input_returns_to_poll_without_blocking() {
+        use std::io::Write;
+
+        let (mut sender, receiver) = UnixStream::pair().unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        sender.write_all(b"\x1b[").unwrap();
+        let fd = FileDesc::Owned(receiver.into());
+        let mut source = UnixInternalEventSource::from_file_descriptor(fd).unwrap();
+
+        let start = Instant::now();
+        let result = source.try_read(Some(Duration::from_millis(20))).unwrap();
+        assert_eq!(result, None);
+        assert!(
+            start.elapsed() < Duration::from_millis(500),
+            "partial input must return to poll instead of blocking in a second read"
+        );
+    }
+
+    #[cfg(feature = "bracketed-paste")]
+    #[test]
+    fn closed_tty_drains_queued_paste_before_eof() {
+        use std::io::Write;
+
+        let (mut sender, receiver) = UnixStream::pair().unwrap();
+        let mut input = Vec::from(&b"\x1b[200~"[..]);
+        input.extend_from_slice(&[b'a'; 1_500]);
+        input.extend_from_slice(b"\x1b[201~");
+        sender.write_all(&input).unwrap();
+        drop(sender);
+
+        let fd = FileDesc::Owned(receiver.into());
+        let mut source = UnixInternalEventSource::from_file_descriptor(fd).unwrap();
+        let event = source
+            .try_read(Some(Duration::from_millis(500)))
+            .unwrap()
+            .expect("queued paste must be returned before EOF");
+        assert_eq!(event, InternalEvent::Event(Event::Paste("a".repeat(1_500))));
     }
 }
