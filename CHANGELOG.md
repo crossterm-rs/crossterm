@@ -56,6 +56,11 @@
   `"typo".undercurled()` (#904).
 - Add `terminal::SetScrollingRegion` and `terminal::ResetScrollingRegion`, to scroll some rows of the
   screen and leave the others in place, such as a status line.
+- Report the Kitty keyboard protocol's *base layout key* as `KeyEvent::base_layout_code`, with a
+  `KeyEvent::with_base_layout_code` builder, so shortcuts can be matched by physical key
+  regardless of the active keyboard layout (#968). Set only when
+  `KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS` is enabled. Equality, ordering and hashing
+  ignore the field, so comparisons such as `key == KeyEvent::ctrl('c')` keep working.
 
 ## Changed ⚙️
 
